@@ -361,3 +361,33 @@ async fn local_changes_are_found_without_a_working_watcher() {
     handle.stop().await;
     drop(b);
 }
+
+#[tokio::test]
+async fn settled_conflicts_and_notes_are_reported_as_gone() {
+    let cloud = Cloud::new();
+    let (mut a, mut b) = (Dev::new("a", &cloud), Dev::new("b", &cloud));
+    a.write("id", KEY_A);
+    b.write("id", KEY_B);
+    a.sync().await;
+    b.sync_with(&PlanOptions::default()).await.unwrap();
+    b.sync().await;
+    let mut handle = spawn(b.engine, fast(false));
+    wait(
+        &mut handle,
+        "conflicts",
+        |e| matches!(e, Event::Conflicts(c) if !c.is_empty()),
+    )
+    .await;
+    handle.send(Command::Resolve {
+        path: "id".into(),
+        resolution: Resolution::KeepLocal,
+    });
+    wait(
+        &mut handle,
+        "conflicts are gone",
+        |e| matches!(e, Event::Conflicts(c) if c.is_empty()),
+    )
+    .await;
+    wait(&mut handle, "sync goes on", is_synced).await;
+    handle.stop().await;
+}

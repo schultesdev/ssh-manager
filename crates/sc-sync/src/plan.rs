@@ -301,6 +301,13 @@ impl Plan {
         !self.data.publish && self.data.writes.is_empty() && self.data.deletes.is_empty()
     }
 
+    /// The version a planned local write puts in place, for a preview. The
+    /// text of private keys and large or binary files is left out.
+    pub fn incoming_preview(&self, path: &str) -> Option<Preview> {
+        let op = self.data.writes.iter().find(|w| w.path == path)?;
+        Some(preview(&op.state))
+    }
+
     /// The device id this plan runs as (new after a re-join).
     pub fn device(&self) -> DeviceId {
         self.data.me

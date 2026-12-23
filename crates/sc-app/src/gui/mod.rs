@@ -58,11 +58,22 @@ impl App {
         runtime: tokio::runtime::Runtime,
         with_tray: bool,
     ) -> Self {
+        Self::with_sync(paths, ctx, runtime, with_tray, sync::SyncOptions::default())
+    }
+
+    /// Like [`App::new`], with other cloud services for the sync (tests).
+    pub fn with_sync(
+        paths: AppPaths,
+        ctx: &egui::Context,
+        runtime: tokio::runtime::Runtime,
+        with_tray: bool,
+        sync_options: sync::SyncOptions,
+    ) -> Self {
         theme::apply(ctx);
         sc_term::configure_egui(ctx);
         let (mut core, requests) = Core::new(paths, ctx.clone(), runtime.handle().clone());
         let tunnels = tunnels::TunnelsView::new(&mut core);
-        let sync = sync::SyncView::new(&mut core);
+        let sync = sync::SyncView::with_options(&mut core, sync_options);
         Self {
             page: Page::Hosts,
             hosts: hosts::HostsView::default(),
@@ -79,6 +90,11 @@ impl App {
             runtime: Some(runtime),
             core,
         }
+    }
+
+    /// The page "Sync", for tests and the tray.
+    pub fn sync_view(&self) -> &sync::SyncView {
+        &self.sync
     }
 
     fn navigation(&mut self, ui: &mut Ui) {
