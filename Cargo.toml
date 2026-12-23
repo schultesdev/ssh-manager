@@ -59,9 +59,11 @@ tracing-appender = "0.2"
 nix = { version = "0.32", features = ["signal", "process", "user", "fs"] }
 win32job = "2"
 widestring = "1"
+winreg = "0.56"
 
 # Tests
 proptest = "1"
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }
 
 # Workspace-internal crates
 sc-sshdir = { version = "0.1.0", path = "crates/sc-sshdir" }

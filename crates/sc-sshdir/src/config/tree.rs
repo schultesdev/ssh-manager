@@ -245,7 +245,7 @@ fn expand_glob(source: &dyn Source, pattern: &Path) -> io::Result<Vec<PathBuf>> 
 }
 
 /// The main config file and everything it includes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ConfigTree {
     files: Vec<TreeFile>,
     /// `(file, line index of an Include)` to the files it pulled in.

@@ -11,13 +11,13 @@ authors.workspace = true
 sc-sshdir.workspace = true
 sc-ssh.workspace = true
 sc-term.workspace = true
-sc-sync.workspace = true
 oc-storage.workspace = true
 oc-auth.workspace = true
 oc-api.workspace = true
 reqwest.workspace = true
 keyring.workspace = true
 eframe.workspace = true
+egui.workspace = true
 rfd.workspace = true
 qrcode.workspace = true
 serde.workspace = true
@@ -38,6 +38,12 @@ tray-icon = { workspace = true, features = ["ksni"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+
+[dev-dependencies]
+egui_kittest.workspace = true
 
 [[bin]]
 name = "ssh-connect"

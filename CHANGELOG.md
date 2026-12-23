@@ -17,3 +17,5 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
 - Phase 3: `sc-term` — Terminal-Widget für egui.
 - Phase 4: `sc-ssh` und `sc-helper` — Startarten, Tunnel mit Neuaufbau,
   Askpass-Kanal, Agent, Übertragen von Public Keys.
+- Phase 2: `sc-app` — Fenster, Navigation, Einstellungen je Rechner; `--sandbox`
+  startet die App auf einem eigenen Ordner statt `~/.ssh`.
