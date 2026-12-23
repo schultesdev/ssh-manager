@@ -301,6 +301,7 @@ pub fn notes(
             RiskKind::Command => "führt einen Befehl aus",
             RiskKind::Provider => "lädt Programmcode oder nutzt einen fremden Agenten",
             RiskKind::ExternalInclude => "bindet eine Datei außerhalb von ~/.ssh ein",
+            RiskKind::HostKeyCheck => "schwächt die Prüfung des Server-Schlüssels",
         };
         format!("{}: „{}“ {what}", at(file, item.index), item.keyword)
     };

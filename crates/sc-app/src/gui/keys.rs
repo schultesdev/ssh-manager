@@ -12,7 +12,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use egui::{Context, Id, Ui};
+use egui::{Context, Ui};
 use sc_ssh::agent::{Agent, AgentState};
 use sc_ssh::deploy::{Deployed, deploy_public_key};
 use sc_ssh::{SshContext, SshError, find_tool};
@@ -152,7 +152,6 @@ impl KeysView {
     /// Draws the page.
     pub fn ui(&mut self, core: &mut Core, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        self.poll(core, &ctx);
         self.opened(core, &ctx);
         self.refresh_usage(&core.store);
         let busy = self.job.is_some();
@@ -200,8 +199,8 @@ impl KeysView {
 
     // ---------------------------------------------------------- bookkeeping
 
-    /// Collects finished background work.
-    fn poll(&mut self, core: &mut Core, ctx: &Context) {
+    /// Collects finished background work, also while another page is open.
+    pub fn logic(&mut self, core: &mut Core, ctx: &Context) {
         if let Some(result) = task::take(&mut self.job) {
             match result {
                 Ok(Ok(done)) => self.finish(core, ctx, &done),
@@ -333,46 +332,43 @@ impl KeysView {
         let backups = core.paths.backups_dir().display().to_string();
         let aliases = dialogs::aliases(&core.store);
         let mut next = Next::Idle;
-        let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::same(18));
-        let modal = egui::Modal::new(Id::unique("keys-dialog"))
-            .frame(frame)
-            .show(ctx, |ui| {
-                ui.set_width(460.0);
-                let error = self.error.as_deref();
-                next = match &mut self.dialog {
-                    Dialog::None => Next::Idle,
-                    Dialog::Create(form) => match form.ui(ui, core.store.dir(), busy, error) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit(request) => Next::Create(request),
-                    },
-                    Dialog::Passphrase(form) => match form.ui(ui, busy, error) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit(request) => Next::Passphrase(request),
-                    },
-                    Dialog::Delete(form) => match form.ui(ui, &backups, busy) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit((name, purge)) => Next::Delete(name, purge),
-                    },
-                    Dialog::Public(view) => match view.ui(ui) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit(()) => Next::CopyPublic(view.text().to_owned()),
-                    },
-                    Dialog::Deploy(form) => match form.ui(ui, &aliases, busy) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit(request) => Next::Deploy(request),
-                    },
-                    Dialog::Use(form) => match form.ui(ui, &core.store, error) {
-                        Event::Idle => Next::Idle,
-                        Event::Cancel => Next::Cancel,
-                        Event::Submit(change) => Next::Use(change),
-                    },
-                };
-            });
+        let modal = theme::modal(ctx, "keys-dialog").show(ctx, |ui| {
+            ui.set_width(460.0);
+            let error = self.error.as_deref();
+            next = match &mut self.dialog {
+                Dialog::None => Next::Idle,
+                Dialog::Create(form) => match form.ui(ui, core.store.dir(), busy, error) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit(request) => Next::Create(request),
+                },
+                Dialog::Passphrase(form) => match form.ui(ui, busy, error) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit(request) => Next::Passphrase(request),
+                },
+                Dialog::Delete(form) => match form.ui(ui, &backups, busy) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit((name, purge)) => Next::Delete(name, purge),
+                },
+                Dialog::Public(view) => match view.ui(ui) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit(()) => Next::CopyPublic(view.text().to_owned()),
+                },
+                Dialog::Deploy(form) => match form.ui(ui, &aliases, busy) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit(request) => Next::Deploy(request),
+                },
+                Dialog::Use(form) => match form.ui(ui, &core.store, error) {
+                    Event::Idle => Next::Idle,
+                    Event::Cancel => Next::Cancel,
+                    Event::Submit(change) => Next::Use(change),
+                },
+            };
+        });
         if modal.should_close() && matches!(next, Next::Idle) {
             next = Next::Cancel;
         }

@@ -456,7 +456,7 @@ impl SettingsView {
             return;
         };
         let mut confirmed = false;
-        let modal = egui::Modal::new(egui::Id::unique("restore-backup")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "restore-backup").show(ctx, |ui| {
             ui.set_width(520.0);
             theme::heading(ui, format!("„{}“ wiederherstellen?", restore.entry.rel));
             ui.label(format!(
@@ -518,7 +518,7 @@ impl SettingsView {
         }
         let files = backup_files(&self.backups);
         let mut confirmed = false;
-        let modal = egui::Modal::new(egui::Id::unique("purge-backups")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "purge-backups").show(ctx, |ui| {
             theme::heading(ui, "Alle Backups löschen?");
             ui.label(format!(
                 "{} von {} Dateien werden endgültig gelöscht. Danach lässt sich keine frühere \

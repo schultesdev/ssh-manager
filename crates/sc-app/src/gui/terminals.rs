@@ -446,7 +446,7 @@ impl TerminalsView {
         };
         let label = self.tabs[index].label();
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("close-terminal")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "close-terminal").show(ctx, |ui| {
             theme::heading(ui, format!("„{label}“ schließen?"));
             ui.label("Die Sitzung läuft noch und wird beendet.");
             ui.add_space(10.0);

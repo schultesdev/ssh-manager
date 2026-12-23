@@ -218,7 +218,7 @@ impl App {
         if !self.confirm_quit {
             return;
         }
-        let modal = egui::Modal::new(egui::Id::unique("quit")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "quit").show(ctx, |ui| {
             theme::heading(ui, "SSH-Connect beenden?");
             ui.label(format!(
                 "Offene Terminals: {} · aktive Tunnel: {}. Sie werden getrennt.",
@@ -249,6 +249,7 @@ impl App {
         }
         ctx.request_repaint_after(RELOAD_INTERVAL);
         self.tunnels.logic(&mut self.core);
+        self.keys.logic(&mut self.core, ctx);
         self.sync.logic(&mut self.core);
         if self.askpass.logic(&mut self.core) {
             self.show_window();

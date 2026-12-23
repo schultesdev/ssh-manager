@@ -579,7 +579,7 @@ fn identity_rows(
         let first = index == 0;
         labelled(ui, if first { "IdentityFile" } else { "" }, |ui, name| {
             ui.horizontal(|ui| {
-                let width = (ui.available_width() - 120.0).max(80.0);
+                let width = (ui.available_width() - 150.0).max(80.0);
                 let edit = TextEdit::singleline(&mut row.text)
                     .hint_text("~/.ssh/id_ed25519")
                     .desired_width(width)
@@ -674,7 +674,7 @@ fn extra_rows(ui: &mut Ui, form: &mut HostForm, issues: &[Issue]) {
                 .desired_width(160.0)
                 .id_salt(("keyword", row.id));
             ui.add(keyword);
-            let width = (ui.available_width() - 40.0).max(80.0);
+            let width = (ui.available_width() - 52.0).max(80.0);
             let value = TextEdit::singleline(&mut row.text)
                 .hint_text("Wert")
                 .desired_width(width)

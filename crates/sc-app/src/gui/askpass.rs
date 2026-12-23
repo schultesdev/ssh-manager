@@ -223,7 +223,7 @@ impl AskpassDialogs {
         }
         let kind = front.request.kind.clone();
         let mut choice = Choice::None;
-        let modal = egui::Modal::new(Id::unique("askpass-dialog")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "askpass-dialog").show(ctx, |ui| {
             ui.set_width(440.0);
             choice = self.content(ui, &kind);
         });

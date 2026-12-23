@@ -19,6 +19,9 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   Askpass-Kanal, Agent, Übertragen von Public Keys.
 - Phase 2: `sc-app` — Fenster, Navigation, Einstellungen je Rechner; `--sandbox`
   startet die App auf einem eigenen Ordner statt `~/.ssh`.
+- Phase 2–5: Oberfläche für Verbindungen (Formular, Rohtext, Vorschau vor dem
+  Speichern), Terminal-Tabs mit drei Startarten, Tunnel, Schlüssel, Rückfragen
+  von ssh, Tray und Einstellungen.
 - Phase 6: `sc-sync` — verschlüsselte Vaults je Gerät, Merge mit
   Versionsvektoren, Löschbremse, Konflikte, automatischer Abgleich.
 - Phase 8: Pakete für Linux (deb, rpm, tar.gz), macOS (dmg) und Windows

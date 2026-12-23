@@ -1,6 +1,6 @@
 //! The dialogs on top of the page: preview, discard, `Match exec`, output.
 
-use egui::{Id, Modal, RichText, ScrollArea, Ui};
+use egui::{RichText, ScrollArea, Ui};
 
 use super::{Cmd, Dialog, HostsView, Pending, RawEdit, Then};
 use crate::core::Core;
@@ -70,7 +70,7 @@ fn confirm(
     danger: bool,
 ) -> Outcome {
     let mut outcome = Outcome::Open;
-    let modal = Modal::new(Id::unique(id)).show(ctx, |ui| {
+    let modal = theme::modal(ctx, id).show(ctx, |ui| {
         ui.set_width(420.0);
         theme::heading(ui, title);
         ui.add_space(6.0);
@@ -100,7 +100,7 @@ fn confirm(
 fn review(ctx: &egui::Context, pending: &Pending) -> Outcome {
     let palette = theme::palette();
     let mut outcome = Outcome::Open;
-    let modal = Modal::new(Id::unique("hosts_review")).show(ctx, |ui| {
+    let modal = theme::modal(ctx, "hosts_review").show(ctx, |ui| {
         ui.set_width(620.0);
         theme::heading(ui, &pending.title);
         ui.add_space(6.0);
@@ -188,7 +188,7 @@ fn diff_view(ui: &mut Ui, diff: &str) {
 /// The output of `ssh -G`.
 fn output(ctx: &egui::Context, alias: &str, text: &str) -> Outcome {
     let mut outcome = Outcome::Open;
-    let modal = Modal::new(Id::unique("hosts_ssh_g")).show(ctx, |ui| {
+    let modal = theme::modal(ctx, "hosts_ssh_g").show(ctx, |ui| {
         ui.set_width(560.0);
         theme::heading(ui, format!("Effektive Einstellungen für „{alias}“"));
         ui.add_space(6.0);

@@ -1,6 +1,6 @@
 //! The dialog that creates and changes a tunnel profile.
 
-use egui::{Align, Id, Layout, RichText, TextEdit, Ui};
+use egui::{Align, Layout, RichText, TextEdit, Ui};
 use sc_ssh::validate_alias;
 use sc_sshdir::config::ConfigTree;
 use sc_sshdir::meta::{Forward, TunnelProfile};
@@ -157,7 +157,7 @@ impl Editor {
         busy: &[Busy],
     ) -> Outcome {
         let mut outcome = Outcome::Open;
-        let modal = egui::Modal::new(Id::unique("tunnel-editor")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "tunnel-editor").show(ctx, |ui| {
             ui.set_width(660.0);
             if let Some(checked) = self.confirming.clone() {
                 outcome = self.confirm_ui(ui, checked);

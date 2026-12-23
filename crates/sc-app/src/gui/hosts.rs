@@ -287,7 +287,12 @@ impl HostsView {
                 .default_size(300.0)
                 .size_range(230.0..=460.0)
                 .show(ui, |ui| self.list_ui(core, ui, &mut cmds));
-            self.detail_ui(core, ui, &mut cmds);
+            egui::Frame::NONE
+                .inner_margin(egui::Margin {
+                    left: 12,
+                    ..egui::Margin::ZERO
+                })
+                .show(ui, |ui| self.detail_ui(core, ui, &mut cmds));
         }
         self.dialogs_ui(core, ui.ctx(), &mut cmds);
         for cmd in cmds {

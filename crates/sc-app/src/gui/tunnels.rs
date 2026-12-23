@@ -806,7 +806,7 @@ impl TunnelsView {
         };
         let name = self.name_of(core, &id);
         let mut decision = None;
-        let modal = egui::Modal::new(egui::Id::unique("tunnel-delete")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "tunnel-delete").show(ctx, |ui| {
             ui.set_width(380.0);
             theme::heading(ui, "Tunnel-Profil löschen?");
             ui.add_space(4.0);
@@ -849,7 +849,7 @@ impl TunnelsView {
             return;
         };
         let mut decision = None;
-        let modal = egui::Modal::new(egui::Id::unique("tunnel-confirm-start")).show(ctx, |ui| {
+        let modal = theme::modal(ctx, "tunnel-confirm-start").show(ctx, |ui| {
             ui.set_width(440.0);
             theme::heading(ui, "Tunnel für andere Rechner öffnen?");
             ui.add_space(4.0);

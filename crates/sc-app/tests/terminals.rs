@@ -145,7 +145,8 @@ fn without_ssh_the_reason_is_shown() {
         !harness.state().core.toasts.is_empty(),
         "the missing helper is reported"
     );
-    assert!(harness.query_by_label("web").is_none(), "no tab was opened");
+    go_to_terminals(&mut harness);
+    harness.get_by_label("Kein Terminal geöffnet");
 }
 
 #[test]
@@ -335,6 +336,7 @@ fn external_terminal_runs_detached_and_opens_no_tab() {
     let line = std::fs::read_to_string(&out).unwrap();
     assert_eq!(line.trim(), format!("{} -- web", ssh.display()));
     harness.get_by_label_contains("externen Terminal geöffnet");
-    assert!(harness.query_by_label("web").is_none());
     shot(&mut harness, "terminals-external");
+    go_to_terminals(&mut harness);
+    harness.get_by_label("Kein Terminal geöffnet");
 }

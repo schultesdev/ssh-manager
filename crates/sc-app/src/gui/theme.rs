@@ -47,6 +47,8 @@ pub struct Palette {
     pub card: Color32,
     /// Card border.
     pub card_stroke: Color32,
+    /// Border of buttons, check boxes and input fields.
+    pub control_stroke: Color32,
     /// Window/panel background.
     pub panel: Color32,
     /// Elevated surfaces (dialogs).
@@ -67,6 +69,7 @@ pub fn palette() -> Palette {
         text_dim: Color32::from_rgb(150, 156, 165),
         card: Color32::from_rgb(33, 36, 42),
         card_stroke: Color32::from_rgb(46, 50, 58),
+        control_stroke: Color32::from_rgb(76, 83, 96),
         panel: Color32::from_rgb(22, 24, 28),
         window: Color32::from_rgb(28, 31, 36),
         input: Color32::from_rgb(17, 19, 22),
@@ -102,8 +105,9 @@ pub fn apply(ctx: &Context) {
     visuals.widgets.noninteractive.fg_stroke.color = theme.text_dim;
     visuals.widgets.noninteractive.corner_radius = theme.corner(8);
     visuals.widgets.inactive.weak_bg_fill = theme.card;
-    visuals.widgets.inactive.bg_fill = theme.card;
-    visuals.widgets.inactive.bg_stroke = card_stroke;
+    // Check boxes and radio buttons, which sit on cards.
+    visuals.widgets.inactive.bg_fill = theme.input;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, theme.control_stroke);
     visuals.widgets.inactive.fg_stroke.color = theme.text;
     visuals.widgets.inactive.corner_radius = theme.corner(8);
     visuals.widgets.hovered.weak_bg_fill = theme.accent_dim;
@@ -166,6 +170,12 @@ pub fn card() -> Frame {
         .stroke(Stroke::new(1.0_f32, theme.card_stroke))
         .corner_radius(theme.corner(10))
         .inner_margin(Margin::same(14))
+}
+
+/// A dialog above everything else; `name` must be unique in the app.
+pub fn modal(ctx: &Context, name: impl std::hash::Hash + std::fmt::Debug) -> egui::Modal {
+    egui::Modal::new(egui::Id::unique(name))
+        .frame(Frame::popup(&ctx.global_style()).inner_margin(Margin::same(18)))
 }
 
 /// A subtle chip (badges, step numbers) with the given fill.
