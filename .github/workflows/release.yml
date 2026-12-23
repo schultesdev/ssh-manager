@@ -1,0 +1,165 @@
+name: Release
+
+# Baut die Pakete für ein Tag vX.Y.Z und hängt sie an einen Release-Entwurf.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux (deb, rpm, tar.gz)
+    # 22.04 hält die Mindestversion der glibc niedrig.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - name: Install system libraries
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig-dev
+      - run: cargo build --release --locked -p sc-app -p sc-helper
+      - name: Install nfpm
+        run: |
+          curl -sSfL -o /tmp/nfpm.tar.gz \
+            https://github.com/goreleaser/nfpm/releases/download/v2.40.0/nfpm_2.40.0_Linux_x86_64.tar.gz
+          echo "535962c4771db671352884b5591254481f851822557ad8476605c1e77a12504c  /tmp/nfpm.tar.gz" | sha256sum -c
+          tar -xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+      - name: Build packages
+        run: |
+          export VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p dist "SSH-Connect-$VERSION"
+          /tmp/nfpm package -f packaging/nfpm.yaml -p deb -t "dist/SSH-Connect-$VERSION-linux-amd64.deb"
+          /tmp/nfpm package -f packaging/nfpm.yaml -p rpm -t "dist/SSH-Connect-$VERSION-linux-amd64.rpm"
+          cp target/release/ssh-connect target/release/ssh-connect-helper LICENSE README.md "SSH-Connect-$VERSION/"
+          tar -czf "dist/SSH-Connect-$VERSION-linux-amd64.tar.gz" "SSH-Connect-$VERSION"
+      - name: Smoke test
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          ssh-connect --version
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest \
+            sh -c 'dnf install -y /dist/*.rpm && ssh-connect --version'
+      - uses: actions/upload-artifact@v6
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (universal .dmg)
+    runs-on: macos-latest
+    env:
+      SIGNING_ENABLED: ${{ secrets.MACOS_SIGNING_IDENTITY != '' }}
+      IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY || '-' }}
+      APP: dist/SSH-Connect.app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          target: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p sc-app -p sc-helper --target "$target"
+          done
+      - name: Assemble app bundle
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          for bin in ssh-connect ssh-connect-helper; do
+            lipo -create "target/aarch64-apple-darwin/release/$bin" "target/x86_64-apple-darwin/release/$bin" \
+              -output "$APP/Contents/MacOS/$bin"
+          done
+          sed "s/\$(MARKETING_VERSION)/$VERSION/g" packaging/macos/Info.plist > "$APP/Contents/Info.plist"
+          cp packaging/icons/SSH-Connect.icns "$APP/Contents/Resources/AppIcon.icns"
+      # Ohne hinterlegtes Zertifikat bleibt die App ad hoc signiert, und
+      # macOS fragt beim ersten Start nach.
+      - name: Import signing certificate
+        if: env.SIGNING_ENABLED == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          echo -n "$CERTIFICATE" | base64 --decode -o "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN"
+      - name: Sign
+        run: |
+          OPTIONS=()
+          if [ "$SIGNING_ENABLED" = true ]; then OPTIONS=(--options runtime --timestamp); fi
+          codesign --force "${OPTIONS[@]}" --sign "$IDENTITY" "$APP/Contents/MacOS/ssh-connect-helper"
+          codesign --force "${OPTIONS[@]}" --sign "$IDENTITY" "$APP"
+          codesign --verify --deep --strict "$APP"
+          "$APP/Contents/MacOS/ssh-connect" --version
+      - name: Create .dmg
+        run: |
+          hdiutil create -volname "SSH-Connect" -srcfolder "$APP" -ov -format UDZO \
+            "dist/SSH-Connect-${GITHUB_REF_NAME#v}-macOS.dmg"
+      - name: Notarize
+        if: env.SIGNING_ENABLED == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          xcrun notarytool submit dist/*.dmg --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple dist/*.dmg
+      - uses: actions/upload-artifact@v6
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  windows:
+    name: Windows (Installer, portabel)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - run: cargo build --release --locked -p sc-app -p sc-helper
+      - name: Install NSIS
+        run: |
+          choco install nsis --yes
+          Add-Content $env:GITHUB_PATH "C:\Program Files (x86)\NSIS"
+      - name: Build installer and portable archive
+        run: |
+          $version = "${env:GITHUB_REF_NAME}" -replace '^v', ''
+          New-Item -ItemType Directory -Force -Path dist, portable | Out-Null
+          $out = Join-Path (Resolve-Path dist).Path "SSH-Connect-$version-setup.exe"
+          makensis /DVERSION="$version" /DSOURCE="$((Resolve-Path target/release).Path)" /DOUTFILE="$out" `
+            (Resolve-Path packaging/windows/installer.nsi).Path
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/ssh-connect.exe, target/release/ssh-connect-helper.exe, LICENSE, README.md portable/
+          Compress-Archive -Path portable/* -DestinationPath "dist/SSH-Connect-$version-windows-portable.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Release-Entwurf
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes --verify-tag dist/*

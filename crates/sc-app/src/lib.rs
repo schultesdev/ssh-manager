@@ -2,9 +2,11 @@
 //!
 //! - [`paths`], [`settings`]: machine-specific locations and settings.
 //! - [`store`]: everything the GUI knows about `~/.ssh`, and its only write path.
+//! - [`cloud`]: accounts and the system keyring.
 //! - [`core`]: what every view gets: store, settings, tasks, toasts, actions.
 //! - [`gui`]: the window and its views.
 
+pub mod cloud;
 pub mod core;
 pub mod gui;
 pub mod icon;

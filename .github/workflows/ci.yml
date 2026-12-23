@@ -32,9 +32,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # gtk3 für rfd, dbus für keyring
+      # dbus für keyring, fontconfig für die Systemschriften von egui
       - name: Install system libraries (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libdbus-1-dev
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig-dev
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked

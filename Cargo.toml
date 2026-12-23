@@ -64,6 +64,10 @@ winreg = "0.56"
 # Tests
 proptest = "1"
 egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+
+# Build
+winresource = "0.1"
 
 # Workspace-internal crates
 sc-sshdir = { version = "0.1.0", path = "crates/sc-sshdir" }

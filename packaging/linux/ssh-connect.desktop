@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=SSH-Connect
+GenericName=SSH Connection Manager
+GenericName[de]=SSH-Verbindungen verwalten
+Comment=Manage SSH connections, keys and tunnels
+Comment[de]=SSH-Verbindungen, Schlüssel und Tunnel verwalten
+Exec=ssh-connect
+Icon=ssh-connect
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;terminal;tunnel;key;remote;
+StartupNotify=true
+StartupWMClass=ssh-connect
+SingleMainWindow=true

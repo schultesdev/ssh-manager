@@ -11,6 +11,7 @@ authors.workspace = true
 sc-sshdir.workspace = true
 sc-ssh.workspace = true
 sc-term.workspace = true
+sc-sync.workspace = true
 oc-storage.workspace = true
 oc-auth.workspace = true
 oc-api.workspace = true
@@ -44,6 +45,10 @@ winreg.workspace = true
 
 [dev-dependencies]
 egui_kittest.workspace = true
+image.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
 
 [[bin]]
 name = "ssh-connect"
