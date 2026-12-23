@@ -37,4 +37,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig-dev
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      # Die Meldungen fehlgeschlagener Tests stehen auch als Anmerkung am Lauf,
+      # die man ohne Anmeldung bei GitHub lesen kann.
+      - name: cargo test --workspace --locked
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log && exit 0
+          { grep -E '^error|FAILED$' test.log; awk '/^---- /{n=25} /^failures:$/{n=0} n-->0' test.log; } |
+            head -c 30000 | tr -d '\r' | sed 's/%/%25/g' |
+            awk 'BEGIN { printf "::error title=Tests::" } { printf "%s%%0A", $0 } END { print "" }'
+          exit 1

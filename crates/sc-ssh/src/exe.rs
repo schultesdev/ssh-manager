@@ -124,7 +124,9 @@ fn is_executable(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        path.is_file()
+        // App execution aliases (`wt.exe` in WindowsApps) are reparse points
+        // that `metadata` cannot follow; they only show up without following.
+        path.is_file() || path.symlink_metadata().is_ok_and(|m| !m.is_dir())
     }
 }
 

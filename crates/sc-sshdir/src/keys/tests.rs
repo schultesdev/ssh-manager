@@ -21,9 +21,24 @@ fn pass(text: &str) -> Passphrase {
     Zeroizing::new(text.to_owned())
 }
 
+/// The `ssh-keygen` to compare with. On Windows the one of Windows OpenSSH,
+/// which accepts the ACLs `sc-sshdir` sets; a `ssh-keygen` of Git for Windows
+/// (MSYS) may come first in `PATH` and judge them like POSIX modes.
+fn keygen_program() -> std::path::PathBuf {
+    if cfg!(windows)
+        && let Some(root) = std::env::var_os("SystemRoot")
+    {
+        let system = Path::new(&root).join("System32/OpenSSH/ssh-keygen.exe");
+        if system.is_file() {
+            return system;
+        }
+    }
+    "ssh-keygen".into()
+}
+
 /// Runs the real `ssh-keygen`; `None` if it is not installed.
 fn keygen(args: &[&str]) -> Option<std::process::Output> {
-    match Command::new("ssh-keygen").args(args).output() {
+    match Command::new(keygen_program()).args(args).output() {
         Ok(out) => Some(out),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
         Err(err) => panic!("{err}"),
@@ -46,6 +61,14 @@ fn keygen_public(path: &Path, passphrase: &str) -> Option<String> {
         String::from_utf8_lossy(&out.stderr)
     );
     Some(first_two_fields(&String::from_utf8_lossy(&out.stdout)))
+}
+
+/// Checks that `ssh-keygen` reads the key with this passphrase; does nothing
+/// if it is not installed.
+fn assert_keygen_reads(path: &Path, passphrase: &str, expected: &str) {
+    if let Some(public) = keygen_public(path, passphrase) {
+        assert_eq!(public, expected);
+    }
 }
 
 /// `ssh-keygen -l` fingerprint of a public key file.
@@ -325,16 +348,16 @@ fn change_passphrase_round_trips_with_ssh_keygen() {
     assert_eq!(info.comment, "c");
     #[cfg(unix)]
     assert_eq!(mode(&path), 0o600);
-    let expected = Some(first_two_fields(first.public_openssh.as_deref().unwrap()));
-    assert_eq!(keygen_public(&path, "alpha"), expected);
+    let expected = first_two_fields(first.public_openssh.as_deref().unwrap());
+    assert_keygen_reads(&path, "alpha", &expected);
 
     let b = pass("beta");
     change_passphrase(&env.ssh, &env.backups, "k", Some(&a), Some(&b)).unwrap();
-    assert_eq!(keygen_public(&path, "beta"), expected);
+    assert_keygen_reads(&path, "beta", &expected);
 
     let info = change_passphrase(&env.ssh, &env.backups, "k", Some(&b), None).unwrap();
     assert_eq!(info.encrypted, Encrypted::No);
-    assert_eq!(keygen_public(&path, ""), expected);
+    assert_keygen_reads(&path, "", &expected);
     assert_eq!(env.ssh.read("k.pub").unwrap().unwrap(), pub_before);
 
     let saved = env.backups.list("k").unwrap();

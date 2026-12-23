@@ -170,6 +170,8 @@ mod tests {
     #[test]
     fn relative_paths_are_refused() {
         assert!(absolute(Path::new("id_ed25519")).is_err());
-        assert!(absolute(Path::new("/tmp/id_ed25519")).is_ok());
+        // `/tmp/x` has no drive letter and is not absolute on Windows.
+        let abs = std::env::temp_dir().join("id_ed25519");
+        assert!(absolute(&abs).is_ok());
     }
 }

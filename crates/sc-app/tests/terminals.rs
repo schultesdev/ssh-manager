@@ -332,7 +332,9 @@ fn external_terminal_runs_detached_and_opens_no_tab() {
         argv: vec![terminal.display().to_string(), "{ssh}".into()],
     };
     connect(&mut harness, "web", Some(LaunchMode::ExternalTerminal));
-    wait(&mut harness, "the terminal to run", |_| out.exists());
+    wait(&mut harness, "the terminal to run", |_| {
+        std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with('\n'))
+    });
     let line = std::fs::read_to_string(&out).unwrap();
     assert_eq!(line.trim(), format!("{} -- web", ssh.display()));
     harness.get_by_label_contains("externen Terminal geöffnet");

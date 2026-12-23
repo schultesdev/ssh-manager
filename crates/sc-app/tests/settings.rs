@@ -86,7 +86,6 @@ fn own_command_line_is_checked_and_saved() {
     assert!(saved.contains("custom"), "{saved}");
 }
 
-#[cfg(unix)]
 #[test]
 fn autostart_writes_below_the_sandbox_home() {
     let dir = tempfile::tempdir().unwrap();

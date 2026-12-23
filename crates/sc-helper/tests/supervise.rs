@@ -19,7 +19,12 @@ fn start(program: &[&str]) -> std::process::Child {
 }
 
 fn process_exists(pid: &str) -> bool {
-    std::path::Path::new(&format!("/proc/{pid}")).exists()
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
 }
 
 #[test]
@@ -54,7 +59,11 @@ fn sigterm_stops_the_program() {
 fn the_program_does_not_survive_a_killed_helper_parent() {
     // sh plays the app: it starts the helper, prints the pid of `sleep` and
     // is then killed. The helper must notice the closed pipe.
-    let script = format!("{HELPER} --sc-supervise sh -c 'echo $$; exec sleep 60' <&0 & wait");
+    // Background jobs get /dev/null as stdin, in dash even with `<&0`; hence
+    // the detour over descriptor 3.
+    let script = format!(
+        "exec 3<&0; {HELPER} --sc-supervise sh -c 'echo $$; exec sleep 60' <&3 3<&- & wait"
+    );
     let mut app = Command::new("sh")
         .args(["-c", &script])
         .stdin(Stdio::piped())
@@ -68,6 +77,7 @@ fn the_program_does_not_survive_a_killed_helper_parent() {
     )
     .unwrap();
     let pid = line.trim().to_owned();
+    assert!(!pid.is_empty(), "the helper ended early");
     assert!(process_exists(&pid));
     drop(app.stdin.take());
     let mut gone = false;

@@ -367,9 +367,9 @@ fn expand_template(template: &[String], ssh_argv: &[String]) -> Result<LaunchCom
 
 /// Starts a command fully detached from the app.
 ///
-/// The child gets no stdio, none of the askpass variables, its own process
-/// group (Unix) or console/process group outside any job (Windows), and keeps
-/// running when the app exits.
+/// The child gets no stdio (except in a new Windows console), none of the
+/// askpass variables, its own process group (Unix) or console/process group
+/// outside any job (Windows), and keeps running when the app exits.
 pub fn spawn_external(launch: &LaunchCommand) -> std::io::Result<()> {
     let mut child = match detached_command(launch, true).spawn() {
         Ok(child) => child,
@@ -386,9 +386,13 @@ pub fn spawn_external(launch: &LaunchCommand) -> std::io::Result<()> {
 
 fn detached_command(launch: &LaunchCommand, breakaway: bool) -> Command {
     let mut cmd = launch.to_command();
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    // A new Windows console needs its own standard handles: with NUL
+    // redirected the shell in it would read end-of-file and exit at once.
+    if !(cfg!(windows) && launch.new_console) {
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
     for var in crate::askpass::INHERITED_VARS {
         cmd.env_remove(var);
     }
