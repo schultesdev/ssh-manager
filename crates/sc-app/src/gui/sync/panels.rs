@@ -559,13 +559,13 @@ impl SyncView {
     }
 
     fn warning_card(&mut self, core: &mut Core, ui: &mut Ui, acts: &mut Vec<Act>) {
-        if self.live.warnings.is_empty() {
+        if self.live.notes().next().is_none() {
             return;
         }
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             card_heading(ui, "Hinweise");
-            for warning in &self.live.warnings {
+            for warning in self.live.notes() {
                 let note = text::note(warning, &self.live.names);
                 note_ui(ui, &note);
                 if let sc_sync::plan::Warning::UnknownKeyword { path, keyword, .. } = warning
@@ -578,6 +578,11 @@ impl SyncView {
                     }
                 }
                 ui.add_space(4.0);
+            }
+            if self.live.notes().any(super::describes_change)
+                && theme::quiet(ui, "Verstanden").clicked()
+            {
+                acts.push(Act::Acknowledge);
             }
         });
         ui.add_space(8.0);

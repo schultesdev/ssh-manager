@@ -133,7 +133,7 @@ impl KeyDisplay {
     }
 }
 
-/// Writes a key file that only the owner can read (`0600` on Unix).
+/// Writes a key file that only the owner can read.
 pub fn write_key_file(path: &Path, text: &str) -> io::Result<()> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -143,11 +143,10 @@ pub fn write_key_file(path: &Path, text: &str) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // A file that existed before keeps its old mode otherwise.
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    // A file that existed before keeps its old permissions otherwise. File
+    // systems without permissions (USB sticks) refuse this.
+    if let Err(err) = sc_sshdir::files::make_private(&file, path) {
+        tracing::warn!("cannot restrict the exported key file: {err}");
     }
     file.write_all(text.as_bytes())?;
     file.write_all(b"\n")?;

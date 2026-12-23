@@ -102,7 +102,13 @@ struct Live {
     run: Option<RunState>,
     last_sync: Option<SystemTime>,
     rounds: VecDeque<Round>,
+    /// Notes of the current round.
     warnings: Vec<Warning>,
+    /// Notes about changes that arrived in earlier rounds. The engine reports
+    /// them once; they stay until the user has seen them.
+    arrived: Vec<Warning>,
+    /// Notes of a round that was still running when the runner was stopped.
+    unconfirmed: Vec<Warning>,
     conflicts: Vec<ConflictItem>,
     held: Vec<HeldDeletion>,
     plan: Option<ShownPlan>,
@@ -120,7 +126,7 @@ impl Live {
     /// reports it again if it still applies; the old answers would be stale.
     fn forget_decisions(&mut self) {
         self.run = None;
-        self.warnings.clear();
+        self.unconfirmed = std::mem::take(&mut self.warnings);
         self.conflicts.clear();
         self.held.clear();
         self.plan = None;
@@ -128,6 +134,52 @@ impl Live {
         self.key_changed = false;
         self.error = None;
     }
+
+    /// Everything to show: the current round and what arrived before.
+    fn notes(&self) -> impl Iterator<Item = &Warning> {
+        let earlier = self
+            .arrived
+            .iter()
+            .filter(|note| !self.warnings.contains(note));
+        self.warnings.iter().chain(earlier)
+    }
+
+    /// A round was carried out: its notes about changes must outlive it.
+    fn keep_arrived(&mut self) {
+        for note in &self.warnings {
+            if describes_change(note) && !self.arrived.contains(note) {
+                self.arrived.push(note.clone());
+            }
+        }
+    }
+
+    /// Drops notes about keywords that `unsolved` no longer finds.
+    fn drop_solved(&mut self, unsolved: impl Fn(&str, &str) -> bool) {
+        let open = |note: &Warning| match note {
+            Warning::UnknownKeyword { path, keyword, .. } => unsolved(path, keyword),
+            _ => true,
+        };
+        self.arrived.retain(open);
+        self.warnings.retain(open);
+    }
+
+    /// The user has read the notes about changes.
+    fn acknowledge(&mut self) {
+        self.arrived.clear();
+        self.warnings.retain(|note| !describes_change(note));
+    }
+}
+
+/// Notes about a change that was just made. The others describe a state and
+/// come with every round as long as it lasts.
+fn describes_change(note: &Warning) -> bool {
+    matches!(
+        note,
+        Warning::UnencryptedKey { .. }
+            | Warning::UnknownKeyword { .. }
+            | Warning::RiskyLine { .. }
+            | Warning::InterruptedApply
+    )
 }
 
 /// The running background job; at most one at a time.
@@ -141,8 +193,8 @@ enum JobKind {
 enum JobDone {
     Started(StartOutcome),
     Maintained(Maintained),
-    Stopped,
-    Removed(Result<(), String>),
+    Stopped(Vec<Event>),
+    Removed(Vec<Event>, Result<(), String>),
 }
 
 struct Job {
@@ -173,6 +225,7 @@ enum Act {
     DeviceName(String),
     ForgetLocalOnly(String),
     RefreshDevices,
+    Acknowledge,
     Setup,
 }
 
@@ -341,12 +394,7 @@ impl SyncView {
         self.live.forget_decisions();
         self.job = Some(Job {
             kind: JobKind::Stop,
-            task: core.spawn(async move {
-                if let Some(runner) = runner {
-                    runner.stop().await;
-                }
-                JobDone::Stopped
-            }),
+            task: core.spawn(async move { JobDone::Stopped(backend::stop(runner).await) }),
         });
     }
 
@@ -362,7 +410,8 @@ impl SyncView {
         self.job = Some(Job {
             kind: JobKind::RemoveAccount,
             task: core.spawn(async move {
-                JobDone::Removed(backend::remove_account(env, runner, also_vault).await)
+                let late = backend::stop(runner).await;
+                JobDone::Removed(late, backend::remove_account(env, also_vault).await)
             }),
         });
     }
@@ -374,12 +423,23 @@ impl SyncView {
         }
     }
 
-    /// Number of things that wait for the user (conflicts, approvals).
+    /// Number of things that wait for the user (conflicts, approvals,
+    /// dangerous or broken lines that arrived).
     pub fn attention_count(&self) -> usize {
         self.live.conflicts.len()
             + self.live.held.len()
             + usize::from(self.live.plan.is_some())
             + usize::from(self.live.auth_needed)
+            + self
+                .live
+                .notes()
+                .filter(|note| {
+                    matches!(
+                        note,
+                        Warning::RiskyLine { .. } | Warning::UnknownKeyword { .. }
+                    )
+                })
+                .count()
     }
 
     fn mirror_settings(&mut self, core: &Core) {
@@ -506,15 +566,16 @@ impl SyncView {
         };
         match done {
             JobDone::Started(outcome) => self.apply_start(core, outcome),
-            JobDone::Stopped => {}
+            JobDone::Stopped(late) => self.apply_late(core, late),
             JobDone::Maintained(done) => self.apply_maintained(core, kind, done),
-            JobDone::Removed(Ok(())) => {
+            JobDone::Removed(_, Ok(())) => {
                 core.settings.sync = None;
                 core.save_settings();
                 self.reset_account();
                 core.success("Das Sync-Konto wurde von diesem Rechner entfernt.");
             }
-            JobDone::Removed(Err(problem)) => {
+            JobDone::Removed(late, Err(problem)) => {
+                self.apply_late(core, late);
                 core.error(problem);
                 self.begin_start(core);
             }
@@ -556,7 +617,25 @@ impl SyncView {
         let _ = core;
     }
 
-    fn apply_maintained(&mut self, core: &mut Core, kind: Option<JobKind>, done: Maintained) {
+    /// Takes in what a stopped runner did last. Its open questions and states
+    /// are void, but the files it changed and the notes about them are not.
+    fn apply_late(&mut self, core: &mut Core, events: Vec<Event>) {
+        let mut notes = std::mem::take(&mut self.live.unconfirmed);
+        for event in events {
+            match event {
+                Event::Warnings(newer) => notes = newer,
+                Event::Synced { .. } => {
+                    self.live.warnings.clone_from(&notes);
+                    self.apply_event(core, event);
+                }
+                _ => {}
+            }
+        }
+        self.live.warnings.clear();
+    }
+
+    fn apply_maintained(&mut self, core: &mut Core, kind: Option<JobKind>, mut done: Maintained) {
+        self.apply_late(core, std::mem::take(&mut done.late));
         if let Some(error) = done.error {
             core.error(error);
         } else if let Some(warning) = done.warning {
@@ -790,6 +869,8 @@ impl SyncView {
                 if !report.written.is_empty() {
                     core.store.reload();
                 }
+                self.live.keep_arrived();
+                self.drop_solved_notes(core);
             }
             Event::PlanNeedsApproval { id, plan } => self.show_plan(core, id, *plan),
             Event::Conflicts(conflicts) => self.set_conflicts(conflicts),
@@ -810,6 +891,24 @@ impl SyncView {
                 self.peek_wanted = true;
             }
         }
+    }
+
+    /// Drops notes about unknown keywords that are gone or ignored by now.
+    fn drop_solved_notes(&mut self, core: &Core) {
+        let tree = &core.store.tree;
+        let unknown: Vec<(Option<String>, String)> = tree
+            .unknown_keywords()
+            .into_iter()
+            .filter_map(|(file, found)| {
+                let file = tree.files().get(file)?;
+                Some((core.store.relative(&file.path), found.keyword))
+            })
+            .collect();
+        self.live.drop_solved(|path, keyword| {
+            unknown.iter().any(|(file, found)| {
+                file.as_deref() == Some(path) && found.eq_ignore_ascii_case(keyword)
+            })
+        });
     }
 
     fn set_conflicts(&mut self, conflicts: Vec<Conflict>) {
@@ -920,6 +1019,7 @@ impl SyncView {
             }
             Act::Login => self.start_login(core),
             Act::RetryStart => self.begin_start(core),
+            Act::Acknowledge => self.live.acknowledge(),
             Act::ShowPlan => {
                 self.live.declined = false;
                 if self.live.run == Some(RunState::NeedsApproval) {

@@ -246,8 +246,27 @@ impl Machine {
             .collect()
     }
 
+    /// Clicks as soon as the control is there and enabled: buttons are locked
+    /// while a job in the background is running.
     fn click(&mut self, label: &str) {
-        self.harness.get_by_label(label).click();
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(10)
+            && self
+                .harness
+                .query_by_label(label)
+                .is_none_or(|node| node.accesskit_node().is_disabled())
+        {
+            self.harness.run_steps(1);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(
+            self.harness.query_by_label(label).is_some(),
+            "no {label}; visible: {}",
+            self.labels().join(" | ")
+        );
+        // Not through the pointer: a list that loads meanwhile moves the
+        // control away from it.
+        self.harness.get_by_label(label).click_accesskit();
         self.harness.run_steps(4);
     }
 
@@ -496,7 +515,7 @@ fn two_private_keys_with_one_name_are_kept_both() {
     assert!(m2.visible("Beide behalten"));
     m2.click("Beide behalten");
     wait_for(&mut [&mut m1, &mut m2], "settled", |m| {
-        m[1].read("id_ed25519_laptop").is_some()
+        m[1].read("id_ed25519_laptop").is_some() && m[1].read("id_ed25519_laptop.pub").is_some()
     });
     assert_eq!(m2.read("id_ed25519").unwrap(), KEY_B);
     assert_eq!(m2.read("id_ed25519_laptop").unwrap(), KEY_A);
@@ -741,7 +760,7 @@ fn use_keychain_from_another_machine_can_be_made_harmless() {
     set_up_next(&mut m2, "Desktop", &m1.cloud.key().unwrap());
     wait_enabled_click(&mut m2, "Übernehmen");
     wait_for(&mut [&mut m1, &mut m2], "the note", |m| {
-        m[1].visible("IgnoreUnknown hinzufügen…")
+        m[1].visible("IgnoreUnknown hinzufügen…") && m[1].visible_part("Zuletzt abgeglichen")
     });
     m2.shot("use-keychain");
     m2.click("IgnoreUnknown hinzufügen…");
@@ -774,7 +793,7 @@ fn pausing_and_resuming_survive_a_restart() {
     m1.harness.run_steps(5);
     assert!(m1.visible("Pausiert"));
     assert!(m1.visible("Fortsetzen"));
-    m1.click("Fortsetzen");
+    wait_enabled_click(&mut m1, "Fortsetzen");
     wait_for(&mut [&mut m1], "running", |m| m[0].visible("Aktuell"));
     assert!(m1.app().core.settings.sync.as_ref().unwrap().enabled);
     m1.harness.state_mut().shutdown();
@@ -825,12 +844,14 @@ fn rotating_before_the_first_sync_changes_nothing() {
     wait_visible(&mut m2, "Erster Abgleich prüfen");
     m2.click("Nicht jetzt");
     let before = m2.cloud.key().unwrap();
-    wait_for(&mut [&mut m1, &mut m2], "runner", |m| {
-        m[1].harness
-            .query_by_label("Schlüssel wechseln")
-            .is_some_and(|node| !node.accesskit_node().is_disabled())
-    });
-    m2.click("Schlüssel wechseln");
+    // The declined plan is made again with every poll. Its card comes and
+    // goes, which changes the ids of what follows, so a click can get lost.
+    for _ in 0..20 {
+        m2.click("Schlüssel wechseln");
+        if m2.visible("Neuen Schlüssel erzeugen") {
+            break;
+        }
+    }
     m2.click("Neuen Schlüssel erzeugen");
     wait_for(&mut [&mut m1, &mut m2], "answer", |m| {
         m[1].app()
@@ -860,8 +881,69 @@ fn a_paused_sync_shows_no_stale_decisions() {
     assert_eq!(m1.app().sync_view().attention_count(), 0);
     assert!(!m1.visible("Dateien wiederherstellen"));
     // The hold comes back with the running sync.
-    m1.click("Fortsetzen");
+    wait_enabled_click(&mut m1, "Fortsetzen");
     wait_visible(&mut m1, "Dateien wiederherstellen");
     assert_eq!(m1.app().sync_view().attention_count(), 1);
     m1.harness.state_mut().shutdown();
+}
+
+#[test]
+fn a_dangerous_line_from_another_machine_stays_until_it_is_acknowledged() {
+    let world = World::new();
+    let mut m1 = world.machine("m1");
+    m1.write("config", "Host a\n");
+    set_up_first(&mut m1, "Laptop");
+    let mut m2 = world.machine("m2");
+    set_up_next(&mut m2, "Desktop", &m1.cloud.key().unwrap());
+    m2.click("Übernehmen");
+    wait_for(&mut [&mut m1, &mut m2], "first sync", |m| {
+        m[1].visible("Aktuell") && m[1].read("config").is_some()
+    });
+    m1.write("config", "Host a\n  ProxyCommand evil %h\n");
+    wait_for(&mut [&mut m1, &mut m2], "the note", |m| {
+        m[1].visible_part("ProxyCommand evil")
+    });
+    // Later rounds without such a line must not take the note away.
+    m1.write("notes.conf", "Host b\n");
+    wait_for(&mut [&mut m1, &mut m2], "another round", |m| {
+        m[1].read("notes.conf").is_some() && m[1].visible("Aktuell")
+    });
+    m2.harness.run_steps(5);
+    assert!(m2.visible_part("ProxyCommand evil"));
+    assert_eq!(m2.app().sync_view().attention_count(), 1);
+    m2.shot("risky-line");
+    m2.click("Verstanden");
+    assert!(!m2.visible_part("ProxyCommand evil"));
+    assert_eq!(m2.app().sync_view().attention_count(), 0);
+    m1.harness.state_mut().shutdown();
+    m2.harness.state_mut().shutdown();
+}
+
+#[test]
+fn pausing_during_a_round_does_not_swallow_its_notes() {
+    let mut world = World::new();
+    let mut m1 = world.machine("m1");
+    let faults = world.faulty();
+    let mut m2 = world.machine("m2");
+    m1.write("config", "Host a\n");
+    set_up_first(&mut m1, "Laptop");
+    set_up_next(&mut m2, "Desktop", &m1.cloud.key().unwrap());
+    m2.click("Übernehmen");
+    wait_for(&mut [&mut m1, &mut m2], "first sync", |m| {
+        m[1].visible("Aktuell") && m[1].read("config").is_some()
+    });
+    faults.set_delay(Duration::from_millis(300));
+    m1.write("config", "Host a\n  ProxyCommand evil %h\n");
+    wait_for(&mut [&mut m1, &mut m2], "the note", |m| {
+        m[1].visible_part("ProxyCommand evil")
+    });
+    // The upload is still running; the round ends while the runner stops.
+    m2.click("Pausieren");
+    wait_visible(&mut m2, "Pausiert");
+    wait_enabled_click(&mut m2, "Fortsetzen");
+    wait_visible(&mut m2, "Aktuell");
+    assert!(m2.read("config").unwrap().contains("evil"));
+    assert!(m2.visible_part("ProxyCommand evil"));
+    m1.harness.state_mut().shutdown();
+    m2.harness.state_mut().shutdown();
 }

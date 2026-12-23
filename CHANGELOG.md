@@ -29,3 +29,14 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   gehaltene Löschungen, Geräte, Schlüsselwechsel.
 - Phase 8: Pakete für Linux (deb, rpm, tar.gz), macOS (dmg) und Windows
   (Installer, portabel) als Release-Workflow; README.
+- Sync: Hinweise auf heikle oder unbekannte Zeilen von anderen Rechnern bleiben
+  stehen, bis sie bestätigt oder behoben sind, auch wenn der Upload scheitert
+  oder der Sync währenddessen neu startet.
+
+### Fixed
+
+- Sync: Was ein anderer Rechner während eines laufenden Abgleichs hochlädt,
+  wird beim nächsten Abfragen erkannt und nicht erst beim vollen Abgleich.
+- Windows: Der exportierte Sync-Schlüssel ist nur für den eigenen Benutzer
+  lesbar; `wt.exe` wird gefunden; kurz gesperrte Dateien werden erneut
+  geschrieben.

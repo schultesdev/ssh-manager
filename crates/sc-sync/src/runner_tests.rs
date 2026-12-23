@@ -4,6 +4,7 @@ use oc_storage::StorageError;
 use tokio::time::timeout;
 
 use crate::dir_storage::FaultyStorage;
+use crate::plan::Warning;
 use crate::plan::{PlanOptions, Resolution};
 use crate::runner::{Command, Event, RunState, RunnerConfig, RunnerHandle, spawn};
 use crate::testutil::{Cloud, Dev, KEY_A, KEY_B};
@@ -87,6 +88,9 @@ async fn own_writes_do_not_trigger_another_round() {
     b.sync().await;
     let mut handle = spawn(b.engine, fast(true));
     wait(&mut handle, "start", is_synced).await;
+    // FSEvents may still report the writes made just before the watcher
+    // started; let that extra round pass first.
+    quiet(&mut handle, Duration::from_millis(700)).await;
     a.write("f", "2");
     a.sync().await;
     wait(
@@ -452,5 +456,85 @@ async fn a_change_the_server_does_not_reveal_arrives_with_the_full_round() {
         |e| matches!(e, Event::Synced { report, .. } if report.written.contains_key("f")),
     )
     .await;
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_change_published_during_a_round_is_not_missed() {
+    let cloud = Cloud::new();
+    let (mut a, b) = (Dev::new("a", &cloud), Dev::new("b", &cloud));
+    a.write("f", "1");
+    a.sync().await;
+    let ssh = b.ssh.clone();
+    let mut handle = spawn(b.engine, fast(false));
+    let Event::PlanNeedsApproval { id, .. } = wait(&mut handle, "approval", |e| {
+        matches!(e, Event::PlanNeedsApproval { .. })
+    })
+    .await
+    else {
+        unreachable!()
+    };
+    // The plan of `b` does not know this version.
+    a.write("f", "2");
+    a.sync().await;
+    handle.send(Command::Approve(id));
+    wait(&mut handle, "first sync", is_synced).await;
+    wait(
+        &mut handle,
+        "the newer version",
+        |e| matches!(e, Event::Synced { report, .. } if report.written.contains_key("f")),
+    )
+    .await;
+    assert_eq!(std::fs::read_to_string(ssh.join("f")).unwrap(), "2");
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_note_about_written_lines_survives_a_failed_upload() {
+    let cloud = Cloud::new();
+    let mut a = Dev::new("a", &cloud);
+    let (faulty, faults) = FaultyStorage::new(cloud.storage.clone());
+    let mut b = Dev::with_storage("b", std::sync::Arc::new(faulty), cloud.key.clone());
+    a.write("config", "Host a\n");
+    a.sync().await;
+    b.sync().await;
+    let ssh = b.ssh.clone();
+    let mut handle = spawn(b.engine, fast(false));
+    wait(&mut handle, "start", is_synced).await;
+    faults.fail_next(
+        crate::dir_storage::Op::Upload,
+        StorageError::Server { code: 500 },
+    );
+    a.write("config", "Host a\n  ProxyCommand evil %h\n");
+    a.sync().await;
+    wait(&mut handle, "failed upload", |e| {
+        matches!(e, Event::Error(_))
+    })
+    .await;
+    assert!(
+        std::fs::read_to_string(ssh.join("config"))
+            .unwrap()
+            .contains("evil"),
+        "the line is already there"
+    );
+    // The retry only uploads, but it completes the round the user must hear of.
+    let mut warned = true;
+    loop {
+        match wait(&mut handle, "retry", |e| {
+            matches!(e, Event::Warnings(_) | Event::Synced { .. })
+        })
+        .await
+        {
+            Event::Warnings(list) => {
+                warned = list.iter().any(|w| matches!(w, Warning::RiskyLine { .. }));
+            }
+            Event::Synced { report, .. } => {
+                assert!(report.written.contains_key("config"));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(warned);
     handle.stop().await;
 }

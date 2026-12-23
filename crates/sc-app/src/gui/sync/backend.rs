@@ -4,7 +4,7 @@
 //! the GUI thread.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -365,21 +365,26 @@ pub struct Maintained {
     /// The key text to show (new key after a rotation, or the old one if it
     /// could not be put back into the keyring).
     pub key: Option<Zeroizing<String>>,
+    /// What the stopped runner still had to say.
+    pub late: Vec<sc_sync::runner::Event>,
     /// The runner started again.
     pub started: StartOutcome,
 }
 
-async fn stop(runner: Option<RunnerHandle>) {
-    if let Some(runner) = runner {
-        runner.stop().await;
+/// Stops a runner; returns its unread events.
+pub async fn stop(runner: Option<RunnerHandle>) -> Vec<sc_sync::runner::Event> {
+    match runner {
+        Some(runner) => runner.stop().await,
+        None => Vec::new(),
     }
 }
 
 /// Stops the runner (letting a running write finish), carries out `op` with
 /// a fresh engine and starts the runner again.
 pub async fn maintain(env: Env, runner: Option<RunnerHandle>, op: Op) -> Maintained {
-    stop(runner).await;
+    let late = stop(runner).await;
     let mut done = Maintained {
+        late,
         error: None,
         warning: None,
         key: None,
@@ -526,16 +531,11 @@ async fn rotate(env: &Env) -> Result<Extra, Failure> {
     }
 }
 
-/// Removes an account from this machine: stops the runner, optionally
-/// deletes this machine's vault, logs out, deletes the key and the sync
-/// state. Returns problems (German); the account stays set up if the key
+/// Removes an account from this machine (the runner must be stopped):
+/// optionally deletes this machine's vault, logs out, deletes the key and
+/// the sync state. Returns problems (German); the account stays set up if the key
 /// could not be removed.
-pub async fn remove_account(
-    env: Env,
-    runner: Option<RunnerHandle>,
-    also_vault: bool,
-) -> Result<(), String> {
-    stop(runner).await;
+pub async fn remove_account(env: Env, also_vault: bool) -> Result<(), String> {
     if also_vault {
         let engine = engine_for(&env, current_key(&env).await?).await?;
         let own = engine.device_id();
@@ -584,9 +584,22 @@ pub async fn teardown(
         Err(err) => Some(err.to_string()),
     };
     if problem.is_none() {
-        let _ = tokio::task::spawn_blocking(move || std::fs::remove_dir_all(sync_dir)).await;
+        let _ = tokio::task::spawn_blocking(move || remove_dir_retrying(&sync_dir)).await;
     }
     problem
+}
+
+/// Removes `dir`; handles of a just stopped engine, a virus scanner or the
+/// indexer can keep a file locked for a moment on Windows, so it retries.
+fn remove_dir_retrying(dir: &Path) {
+    for attempt in 0..20 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) if attempt == 19 => tracing::warn!("{}: {err}", dir.display()),
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
 }
 
 #[cfg(test)]

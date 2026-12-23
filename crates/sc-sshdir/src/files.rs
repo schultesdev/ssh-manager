@@ -414,15 +414,20 @@ pub(crate) fn atomic_write_at(
     Ok(hash_bytes(bytes))
 }
 
-/// Renames, retrying while another process holds the target (Windows
-/// reports sharing violations as `PermissionDenied`).
+/// Whether a failed rename may succeed later: Windows reports a target that
+/// another process holds open as access denied (5), a sharing violation (32)
+/// or a lock violation (33); `std` maps only the first to `PermissionDenied`.
+fn is_busy(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::PermissionDenied
+        || (cfg!(windows) && matches!(err.raw_os_error(), Some(5 | 32 | 33)))
+}
+
+/// Renames, retrying while another process holds the target.
 fn rename_with_retry(from: &Path, to: &Path, attempts: u32) -> std::io::Result<()> {
     let mut attempt = 1;
     loop {
         match fs::rename(from, to) {
-            Err(err)
-                if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < attempts =>
-            {
+            Err(err) if is_busy(&err) && attempt < attempts => {
                 std::thread::sleep(Duration::from_millis(50 * u64::from(attempt)));
                 attempt += 1;
             }
@@ -471,6 +476,12 @@ fn restrict_file(file: &File, path: &Path, access: Access) -> std::io::Result<()
         let _ = (file, path, access);
         Ok(())
     }
+}
+
+/// Leaves only the owner with access to the open file at `path`, for secrets
+/// written outside the ssh directory.
+pub fn make_private(file: &File, path: &Path) -> std::io::Result<()> {
+    restrict_file(file, path, Access::Private)
 }
 
 /// Creates `dir` and missing parents; new directories are private.

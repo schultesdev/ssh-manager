@@ -140,6 +140,9 @@ pub struct Engine {
     state: LocalState,
     state_dir: SshDir,
     interrupted: bool,
+    /// Local changes of rounds that failed later on, for example during the
+    /// upload. The next successful round reports them.
+    unreported: BTreeMap<String, Option<Hash>>,
     dirs_ready: AtomicBool,
     #[cfg(test)]
     pub(crate) crash_at: Option<usize>,
@@ -178,6 +181,7 @@ impl Engine {
             state,
             state_dir,
             interrupted,
+            unreported: BTreeMap::new(),
             dirs_ready: AtomicBool::new(false),
             #[cfg(test)]
             crash_at: None,
@@ -464,7 +468,7 @@ impl Engine {
                 serde_json::to_vec(&journal).map_err(|err| SyncError::State(err.to_string()))?;
             self.state_dir
                 .write(JOURNAL_FILE, &bytes, Access::Private, Expect::Any)?;
-            self.apply_local(&data, &mut report)?;
+            self.apply_local(&data)?;
             self.tick()?;
             self.commit(&data);
             self.save_state()?;
@@ -481,10 +485,16 @@ impl Engine {
             self.save_state()?;
             report.published = true;
         }
+        report.written = std::mem::take(&mut self.unreported);
         Ok(report)
     }
 
-    fn apply_local(&mut self, data: &PlanData, report: &mut ApplyReport) -> Result<(), SyncError> {
+    /// Whether a failed round changed this local file.
+    pub(crate) fn is_unreported(&self, path: &str) -> bool {
+        self.unreported.contains_key(path)
+    }
+
+    fn apply_local(&mut self, data: &PlanData) -> Result<(), SyncError> {
         let dir = self.cfg.ssh_dir.clone();
         let backups = self.cfg.backups.clone();
         let changed = |err: sc_sshdir::files::FileError, path: &str| match err {
@@ -506,7 +516,7 @@ impl Engine {
             let hash = dir
                 .write(&op.path, content, access, op.expect)
                 .map_err(|err| changed(err, &op.path))?;
-            report.written.insert(op.path.clone(), Some(hash));
+            self.unreported.insert(op.path.clone(), Some(hash));
         }
         for op in &data.deletes {
             self.tick()?;
@@ -515,7 +525,7 @@ impl Engine {
             }
             dir.remove(&op.path, op.expect)
                 .map_err(|err| changed(err, &op.path))?;
-            report.written.insert(op.path.clone(), None);
+            self.unreported.insert(op.path.clone(), None);
         }
         Ok(())
     }

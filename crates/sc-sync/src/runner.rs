@@ -153,10 +153,16 @@ impl RunnerHandle {
         self.events.recv().await
     }
 
-    /// Stops the task and waits for it.
-    pub async fn stop(self) {
+    /// Stops the task and waits for it. Returns the events that were not
+    /// read yet: the last round may have changed files.
+    pub async fn stop(mut self) -> Vec<Event> {
         let _ = self.commands.send(Command::Stop);
         let _ = self.task.await;
+        let mut rest = Vec::new();
+        while let Some(event) = self.events.recv().await {
+            rest.push(event);
+        }
+        rest
     }
 }
 
@@ -184,11 +190,13 @@ pub fn spawn(engine: Engine, config: RunnerConfig) -> RunnerHandle {
         dirty_since: None,
         last_resolved: None,
         last_fingerprint: None,
+        round_remote: None,
         local_fingerprint: None,
         round_fingerprint: None,
         own_writes: HashMap::new(),
         paused: false,
         last_warnings: Vec::new(),
+        carried: Vec::new(),
         last_conflicts: Vec::new(),
         last_held: Vec::new(),
     };
@@ -260,6 +268,8 @@ struct Runner {
     /// Start of the last round.
     round_at: Instant,
     last_fingerprint: Option<String>,
+    /// The cloud as the current round started.
+    round_remote: Option<String>,
     /// The ssh directory as the last round started; polled in case the
     /// watcher missed a change or never started.
     local_fingerprint: Option<String>,
@@ -267,6 +277,9 @@ struct Runner {
     own_writes: HashMap<String, Option<Hash>>,
     paused: bool,
     last_warnings: Vec<Warning>,
+    /// Notes about lines that a failed round has already written. They stay
+    /// until a round succeeds.
+    carried: Vec<Warning>,
     last_conflicts: Vec<Conflict>,
     last_held: Vec<HeldDeletion>,
 }
@@ -398,7 +411,15 @@ impl Runner {
         self.poll_at = self.round_at + self.config.poll;
         self.emit(Event::State(RunState::Syncing));
         self.round_fingerprint = self.engine.local_fingerprint().ok();
-        let planned = self.engine.plan(&self.options).await;
+        // Taken before the vaults are read: what others publish from here on
+        // must look new to the next poll.
+        let planned = match self.engine.remote_fingerprint().await {
+            Ok(fingerprint) => {
+                self.round_remote = Some(fingerprint);
+                self.engine.plan(&self.options).await
+            }
+            Err(err) => Err(err),
+        };
         // A choice about held deletions covers the deletions the user saw.
         // Whatever happens to this round, it must not carry over to
         // deletions that appear later.
@@ -426,9 +447,15 @@ impl Runner {
     fn report(&mut self, plan: &Plan) {
         // An empty list is sent too, when it replaces a non-empty one: a
         // front end must learn that a conflict or note is gone.
-        if plan.warnings != self.last_warnings {
-            self.last_warnings.clone_from(&plan.warnings);
-            self.emit(Event::Warnings(plan.warnings.clone()));
+        let mut warnings = plan.warnings.clone();
+        for note in &self.carried {
+            if !warnings.contains(note) {
+                warnings.push(note.clone());
+            }
+        }
+        if warnings != self.last_warnings {
+            self.last_warnings.clone_from(&warnings);
+            self.emit(Event::Warnings(warnings));
         }
         if plan.conflicts != self.last_conflicts {
             self.last_conflicts.clone_from(&plan.conflicts);
@@ -442,8 +469,22 @@ impl Runner {
 
     async fn finish(&mut self, plan: Plan) {
         match self.engine.apply(plan, true).await {
-            Err(err) => self.fail(&err),
+            Err(err) => {
+                let engine = &self.engine;
+                self.carried =
+                    self.last_warnings
+                        .iter()
+                        .filter(|note| match note {
+                            Warning::RiskyLine { path, .. }
+                            | Warning::UnknownKeyword { path, .. } => engine.is_unreported(path),
+                            _ => false,
+                        })
+                        .cloned()
+                        .collect();
+                self.fail(&err);
+            }
             Ok(report) => {
+                self.carried.clear();
                 self.local_fingerprint = if report.written.is_empty() {
                     self.round_fingerprint.clone()
                 } else {
@@ -454,7 +495,7 @@ impl Runner {
                 self.options = PlanOptions::default();
                 self.failures = 0;
                 self.paused = false;
-                self.last_fingerprint = self.engine.remote_fingerprint().await.ok();
+                self.last_fingerprint = self.round_remote.take();
                 self.emit(Event::Synced {
                     at: SystemTime::now(),
                     report,
