@@ -24,5 +24,8 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   von ssh, Tray und Einstellungen.
 - Phase 6: `sc-sync` — verschlüsselte Vaults je Gerät, Merge mit
   Versionsvektoren, Löschbremse, Konflikte, automatischer Abgleich.
+- Phase 7: Sync-Ansicht — Einrichtung mit Nextcloud/OpenCloud, Sync-Schlüssel
+  als Text, QR-Code oder Datei, Vorschau vor dem ersten Abgleich, Konflikte,
+  gehaltene Löschungen, Geräte, Schlüsselwechsel.
 - Phase 8: Pakete für Linux (deb, rpm, tar.gz), macOS (dmg) und Windows
   (Installer, portabel) als Release-Workflow; README.

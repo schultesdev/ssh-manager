@@ -81,6 +81,8 @@ enum Problem {
 /// A plan that waits for approval, as shown.
 struct ShownPlan {
     generation: u64,
+    /// The runner's number of this plan.
+    id: u64,
     plan: Plan,
     view: Option<PlanView>,
     building: Option<Task<PlanView>>,
@@ -760,6 +762,8 @@ impl SyncView {
                     }
                 }
                 if state == RunState::Syncing {
+                    // The round makes a new plan if one is still needed.
+                    self.live.plan = None;
                     self.live.error = None;
                 }
             }
@@ -787,7 +791,7 @@ impl SyncView {
                     core.store.reload();
                 }
             }
-            Event::PlanNeedsApproval(plan) => self.show_plan(core, *plan),
+            Event::PlanNeedsApproval { id, plan } => self.show_plan(core, id, *plan),
             Event::Conflicts(conflicts) => self.set_conflicts(conflicts),
             Event::HeldDeletions(held) => self.live.held = held,
             Event::Warnings(warnings) => self.live.warnings = warnings,
@@ -831,7 +835,7 @@ impl SyncView {
             .collect();
     }
 
-    fn show_plan(&mut self, core: &Core, plan: Plan) {
+    fn show_plan(&mut self, core: &Core, id: u64, plan: Plan) {
         self.live.generation += 1;
         let ssh_dir = core.paths.ssh_dir.clone();
         let for_view = plan.clone();
@@ -847,6 +851,7 @@ impl SyncView {
             .collect();
         self.live.plan = Some(ShownPlan {
             generation: self.live.generation,
+            id,
             plan,
             view: None,
             building: Some(building),
@@ -863,13 +868,18 @@ impl SyncView {
     /// the shown one and nothing unseen is approved.
     fn approve(&mut self, core: &mut Core, generation: u64) {
         self.poll_runner(core);
-        let current = self.live.plan.as_ref().map(|shown| shown.generation);
-        if current != Some(generation) || self.live.run != Some(RunState::NeedsApproval) {
+        let id = self
+            .live
+            .plan
+            .as_ref()
+            .filter(|shown| shown.generation == generation)
+            .map(|shown| shown.id);
+        let (Some(id), Some(RunState::NeedsApproval)) = (id, self.live.run) else {
             core.warn("Der Plan hat sich geändert. Bitte prüfe die neue Vorschau.");
             return;
-        }
+        };
         if let Some(runner) = &self.runner {
-            runner.send(Command::Approve);
+            runner.send(Command::Approve(id));
         }
         self.live.plan = None;
         self.live.declined = false;

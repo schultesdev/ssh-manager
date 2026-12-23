@@ -49,8 +49,10 @@ impl Default for RunnerConfig {
 pub enum Command {
     /// Sync now, also after an error that paused the runner.
     SyncNow,
-    /// Apply the plan that waits for approval.
-    Approve,
+    /// Apply the plan that was shown with this number
+    /// ([`Event::PlanNeedsApproval`]). If it is outdated, a new round makes a
+    /// new plan instead.
+    Approve(u64),
     /// Drop the plan that waits for approval.
     Dismiss,
     /// Settle a conflict; the next round carries it out.
@@ -99,8 +101,14 @@ pub enum Event {
         /// What it did.
         report: ApplyReport,
     },
-    /// A first sync or re-join waits for approval.
-    PlanNeedsApproval(Box<Plan>),
+    /// A first sync or re-join waits for approval. Outdated as soon as the
+    /// next round starts.
+    PlanNeedsApproval {
+        /// The number to approve it with.
+        id: u64,
+        /// What would happen.
+        plan: Box<Plan>,
+    },
     /// The conflicts that wait for a decision (the rest keeps syncing),
     /// when they changed (also to none).
     Conflicts(Vec<Conflict>),
@@ -163,6 +171,7 @@ pub fn spawn(engine: Engine, config: RunnerConfig) -> RunnerHandle {
         events: event_tx,
         options: PlanOptions::default(),
         pending: None,
+        last_plan_id: 0,
         failures: 0,
         retry_at: None,
         debounce_at: None,
@@ -230,7 +239,9 @@ struct Runner {
     config: RunnerConfig,
     events: UnboundedSender<Event>,
     options: PlanOptions,
-    pending: Option<Plan>,
+    /// The plan that waits for approval and its number.
+    pending: Option<(u64, Plan)>,
+    last_plan_id: u64,
     failures: u32,
     retry_at: Option<Instant>,
     debounce_at: Option<Instant>,
@@ -290,11 +301,10 @@ impl Runner {
                 self.paused = false;
                 self.round().await;
             }
-            Command::Approve => {
-                if let Some(plan) = self.pending.take() {
-                    self.finish(plan).await;
-                }
-            }
+            Command::Approve(id) => match self.pending.take() {
+                Some((pending, plan)) if pending == id => self.finish(plan).await,
+                _ => self.round().await,
+            },
             Command::Dismiss => {
                 self.pending = None;
                 self.emit(Event::State(RunState::Idle));
@@ -372,6 +382,7 @@ impl Runner {
     }
 
     async fn round(&mut self) {
+        self.pending = None;
         self.debounce_at = None;
         self.dirty_since = None;
         self.retry_at = None;
@@ -388,8 +399,13 @@ impl Runner {
             Ok(plan) => {
                 self.report(&plan);
                 if plan.needs_approval() {
-                    self.pending = Some(plan.clone());
-                    self.emit(Event::PlanNeedsApproval(Box::new(plan)));
+                    self.last_plan_id += 1;
+                    let id = self.last_plan_id;
+                    self.pending = Some((id, plan.clone()));
+                    self.emit(Event::PlanNeedsApproval {
+                        id,
+                        plan: Box::new(plan),
+                    });
                     self.emit(Event::State(RunState::NeedsApproval));
                 } else {
                     self.finish(plan).await;

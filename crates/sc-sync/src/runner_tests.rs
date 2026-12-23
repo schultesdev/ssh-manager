@@ -60,14 +60,14 @@ async fn first_sync_waits_for_approval_then_follows_local_changes() {
     let ssh = dev.ssh.clone();
     let mut handle = spawn(dev.engine, fast(true));
     let event = wait(&mut handle, "approval", |e| {
-        matches!(e, Event::PlanNeedsApproval(_))
+        matches!(e, Event::PlanNeedsApproval { .. })
     })
     .await;
-    let Event::PlanNeedsApproval(plan) = event else {
+    let Event::PlanNeedsApproval { id, plan } = event else {
         unreachable!()
     };
     assert_eq!(plan.uploads.len(), 1);
-    handle.send(Command::Approve);
+    handle.send(Command::Approve(id));
     wait(&mut handle, "first sync", is_synced).await;
     std::fs::write(ssh.join("config"), "Host a\nHost b\n").unwrap();
     let Event::Synced { report, .. } = wait(&mut handle, "watched change", is_synced).await else {
@@ -201,10 +201,10 @@ async fn constant_changes_cannot_starve_the_sync() {
     let ssh = dev.ssh.clone();
     let mut handle = spawn(dev.engine, fast(true));
     wait(&mut handle, "approval", |e| {
-        matches!(e, Event::PlanNeedsApproval(_))
+        matches!(e, Event::PlanNeedsApproval { .. })
     })
     .await;
-    handle.send(Command::Approve);
+    handle.send(Command::Approve(1));
     wait(&mut handle, "first sync", is_synced).await;
     // A file that changes more often than the quiet time never lets the
     // debounce expire.
@@ -389,5 +389,37 @@ async fn settled_conflicts_and_notes_are_reported_as_gone() {
     )
     .await;
     wait(&mut handle, "sync goes on", is_synced).await;
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn an_outdated_plan_cannot_be_approved() {
+    let cloud = Cloud::new();
+    let dev = Dev::new("a", &cloud);
+    dev.write("config", "Host a\n");
+    let ssh = dev.ssh.clone();
+    let mut handle = spawn(dev.engine, fast(false));
+    let first = wait(&mut handle, "first plan", |e| {
+        matches!(e, Event::PlanNeedsApproval { .. })
+    })
+    .await;
+    let Event::PlanNeedsApproval { id: old, .. } = first else {
+        unreachable!()
+    };
+    // The front end still shows the first plan while a new round replaces it.
+    std::fs::write(ssh.join("extra"), "x\n").unwrap();
+    handle.send(Command::SyncNow);
+    handle.send(Command::Approve(old));
+    let mut latest = old;
+    for event in quiet(&mut handle, Duration::from_millis(600)).await {
+        assert!(!is_synced(&event), "applied a plan nobody approved");
+        if let Event::PlanNeedsApproval { id, plan } = event {
+            assert_eq!(plan.uploads.len(), 2);
+            latest = id;
+        }
+    }
+    assert_ne!(latest, old);
+    handle.send(Command::Approve(latest));
+    wait(&mut handle, "approved sync", is_synced).await;
     handle.stop().await;
 }

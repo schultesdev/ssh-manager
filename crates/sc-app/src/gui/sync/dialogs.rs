@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use egui::{Modal, RichText, Ui};
+use egui::{RichText, Ui};
 use sc_sshdir::config::{Document, EditError};
 use sc_sync::ids::DeviceId;
 use sc_sync::key::SyncKey;
@@ -178,7 +178,7 @@ impl IgnoreUnknown {
 }
 
 fn modal<R>(ctx: &egui::Context, key: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> bool {
-    let response = Modal::new(egui::Id::unique(("sync-dialog", key))).show(ctx, |ui| {
+    let response = theme::modal(ctx, ("sync-dialog", key)).show(ctx, |ui| {
         ui.set_width(width);
         add(ui)
     });
