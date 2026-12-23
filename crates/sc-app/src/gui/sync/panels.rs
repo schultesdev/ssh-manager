@@ -680,8 +680,12 @@ impl SyncView {
             let edit = self
                 .name_edit
                 .get_or_insert_with(|| account.device_name.clone());
-            ui.add(TextEdit::singleline(edit).desired_width(300.0))
-                .labelled_by(label.id);
+            ui.add(
+                TextEdit::singleline(edit)
+                    .char_limit(super::wizard::MAX_DEVICE_NAME)
+                    .desired_width(300.0),
+            )
+            .labelled_by(label.id);
             let new_name = edit.trim().to_owned();
             let changed = new_name != account.device_name && !new_name.is_empty();
             ui.add_enabled_ui(changed && self.job.is_none(), |ui| {

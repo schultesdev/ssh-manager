@@ -108,6 +108,18 @@ pub struct Wizard {
     saved_to: Option<PathBuf>,
 }
 
+/// Longest name of a device, in characters.
+pub const MAX_DEVICE_NAME: usize = 60;
+
+/// The part of a host name that is suggested as device name: without the
+/// domain (`.local` on macOS) and never longer than allowed.
+fn device_name_from(host: &str) -> Option<String> {
+    let short = host.trim().split('.').next().unwrap_or_default();
+    let name: String = short.chars().take(MAX_DEVICE_NAME).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 /// The host name, as default name of the device.
 pub fn default_device_name() -> String {
     let from_env = ["COMPUTERNAME", "HOSTNAME", "HOST"]
@@ -124,8 +136,7 @@ pub fn default_device_name() -> String {
     from_env
         .or_else(from_file)
         .or_else(from_command)
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
+        .and_then(|name| device_name_from(&name))
         .unwrap_or_else(|| "Dieser Rechner".to_owned())
 }
 
@@ -345,7 +356,7 @@ impl Wizard {
             }
         };
         let name = self.device_name.trim().to_owned();
-        if name.is_empty() || name.chars().count() > 60 {
+        if name.is_empty() || name.chars().count() > MAX_DEVICE_NAME {
             self.error =
                 Some("Bitte einen Namen für diesen Rechner eingeben (bis 60 Zeichen).".into());
             return;
@@ -817,5 +828,15 @@ mod tests {
     #[test]
     fn device_names_are_never_empty() {
         assert!(!default_device_name().is_empty());
+    }
+
+    #[test]
+    fn suggested_device_names_are_always_accepted() {
+        assert_eq!(device_name_from("laptop\n").as_deref(), Some("laptop"));
+        assert_eq!(device_name_from("Mac.local").as_deref(), Some("Mac"));
+        assert_eq!(device_name_from("  "), None);
+        assert_eq!(device_name_from(".local"), None);
+        let long = device_name_from(&"ä".repeat(70)).unwrap();
+        assert_eq!(long.chars().count(), MAX_DEVICE_NAME);
     }
 }

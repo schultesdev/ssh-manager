@@ -242,7 +242,10 @@ impl Machine {
     fn labels(&self) -> Vec<String> {
         self.harness
             .query_all_by(|_| true)
-            .filter_map(|node| node.accesskit_node().label())
+            .filter_map(|node| {
+                let node = node.accesskit_node();
+                node.label().or_else(|| node.value())
+            })
             .collect()
     }
 

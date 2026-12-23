@@ -37,6 +37,9 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
 
 - Sync: Was ein anderer Rechner während eines laufenden Abgleichs hochlädt,
   wird beim nächsten Abfragen erkannt und nicht erst beim vollen Abgleich.
+- Sync: Der vorgeschlagene Name des Rechners ist kurz genug für die
+  Einrichtung, auch bei sehr langem Hostnamen (macOS), und endet nicht mehr
+  auf `.local`.
 - Windows: Der exportierte Sync-Schlüssel ist nur für den eigenen Benutzer
   lesbar; `wt.exe` wird gefunden; kurz gesperrte Dateien werden erneut
   geschrieben.
