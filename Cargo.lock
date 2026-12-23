@@ -3437,7 +3437,7 @@ dependencies = [
 [[package]]
 name = "oc-api"
 version = "0.3.1"
-source = "git+https://github.com/schultesdev/opencloud-client.git?rev=a5c8662237af066f7cf533b0f7a662af88adea9c#a5c8662237af066f7cf533b0f7a662af88adea9c"
+source = "git+https://github.com/schultesdev/opencloud-client.git?rev=affc4ff623343b128cdc38249cc8fad9c7803c64#affc4ff623343b128cdc38249cc8fad9c7803c64"
 dependencies = [
  "bytes",
  "futures-util",
@@ -3457,7 +3457,7 @@ dependencies = [
 [[package]]
 name = "oc-auth"
 version = "0.3.1"
-source = "git+https://github.com/schultesdev/opencloud-client.git?rev=a5c8662237af066f7cf533b0f7a662af88adea9c#a5c8662237af066f7cf533b0f7a662af88adea9c"
+source = "git+https://github.com/schultesdev/opencloud-client.git?rev=affc4ff623343b128cdc38249cc8fad9c7803c64#affc4ff623343b128cdc38249cc8fad9c7803c64"
 dependencies = [
  "base64 0.22.1",
  "keyring",
@@ -3475,7 +3475,7 @@ dependencies = [
 [[package]]
 name = "oc-storage"
 version = "0.3.1"
-source = "git+https://github.com/schultesdev/opencloud-client.git?rev=a5c8662237af066f7cf533b0f7a662af88adea9c#a5c8662237af066f7cf533b0f7a662af88adea9c"
+source = "git+https://github.com/schultesdev/opencloud-client.git?rev=affc4ff623343b128cdc38249cc8fad9c7803c64#affc4ff623343b128cdc38249cc8fad9c7803c64"
 dependencies = [
  "bytes",
  "futures-util",
@@ -4552,6 +4552,7 @@ dependencies = [
  "thiserror 2.0.23",
  "tokio",
  "tracing",
+ "widestring",
  "win32job",
  "zeroize",
 ]
@@ -4568,7 +4569,6 @@ dependencies = [
  "ssh-key",
  "tempfile",
  "thiserror 2.0.23",
- "tracing",
  "zeroize",
 ]
 
@@ -4602,6 +4602,7 @@ name = "sc-term"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "eframe",
  "egui",
  "thiserror 2.0.23",
  "tracing",

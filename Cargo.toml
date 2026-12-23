@@ -12,9 +12,9 @@ authors = ["Gregor Schulte"]
 [workspace.dependencies]
 # Storage crates of the OpenCloud sync client. All three must use the same
 # source and revision, otherwise cargo builds separate copies of oc-storage.
-oc-storage = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "a5c8662237af066f7cf533b0f7a662af88adea9c" }
-oc-auth = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "a5c8662237af066f7cf533b0f7a662af88adea9c" }
-oc-api = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "a5c8662237af066f7cf533b0f7a662af88adea9c" }
+oc-storage = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "affc4ff623343b128cdc38249cc8fad9c7803c64" }
+oc-auth = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "affc4ff623343b128cdc38249cc8fad9c7803c64" }
+oc-api = { git = "https://github.com/schultesdev/opencloud-client.git", rev = "affc4ff623343b128cdc38249cc8fad9c7803c64" }
 # Same major versions as the oc-* crates. `rustls-tls-native-roots` adds the
 # system certificate store (private CAs) through feature unification.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots"] }
@@ -58,6 +58,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 nix = { version = "0.32", features = ["signal", "process", "user", "fs"] }
 win32job = "2"
+widestring = "1"
 
 # Tests
 proptest = "1"

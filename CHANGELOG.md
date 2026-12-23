@@ -9,3 +9,11 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
 
 - Phase 0: Workspace, CI für Linux/Windows/macOS, Anbindung der
   Storage-Crates des OpenCloud-Clients.
+- Phase 0: `cloud_probe` prüft einen echten Nextcloud-/OpenCloud-Server auf
+  alles, worauf der Sync baut.
+- Phase 1: `sc-sshdir` — verlustfreier `ssh_config`-Editor mit Auflösung von
+  `Include`/`Host`, sichere Schreibroutine mit Backups und Rechten,
+  Schlüsselverwaltung, `ssh-connect.yaml`.
+- Phase 3: `sc-term` — Terminal-Widget für egui.
+- Phase 4: `sc-ssh` und `sc-helper` — Startarten, Tunnel mit Neuaufbau,
+  Askpass-Kanal, Agent, Übertragen von Public Keys.
