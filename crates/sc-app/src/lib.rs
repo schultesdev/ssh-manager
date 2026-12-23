@@ -5,7 +5,9 @@
 //! - [`cloud`]: accounts and the system keyring.
 //! - [`core`]: what every view gets: store, settings, tasks, toasts, actions.
 //! - [`gui`]: the window and its views.
+//! - [`autostart`]: start with the system.
 
+pub mod autostart;
 pub mod cloud;
 pub mod core;
 pub mod gui;
