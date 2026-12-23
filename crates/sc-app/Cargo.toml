@@ -1,0 +1,47 @@
+[package]
+name = "sc-app"
+description = "SSH-Connect desktop application"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+sc-sshdir.workspace = true
+sc-ssh.workspace = true
+sc-term.workspace = true
+sc-sync.workspace = true
+oc-storage.workspace = true
+oc-auth.workspace = true
+oc-api.workspace = true
+reqwest.workspace = true
+keyring.workspace = true
+eframe.workspace = true
+rfd.workspace = true
+qrcode.workspace = true
+serde.workspace = true
+serde_norway.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+dirs.workspace = true
+clap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true
+zeroize.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { workspace = true, features = ["ksni"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon.workspace = true
+
+[[bin]]
+name = "ssh-connect"
+path = "src/main.rs"
+
+[lints]
+workspace = true

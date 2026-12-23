@@ -1,0 +1,6 @@
+/target
+.DS_Store
+.idea/
+.vscode/
+# Local override of the oc-* crates, see CLAUDE.md
+/.cargo/local.toml

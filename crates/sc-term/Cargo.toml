@@ -1,0 +1,17 @@
+[package]
+name = "sc-term"
+description = "Terminal widget for egui on top of alacritty_terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+egui.workspace = true
+alacritty_terminal.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
