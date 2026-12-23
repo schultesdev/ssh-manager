@@ -12,6 +12,7 @@ fn fast(watch: bool) -> RunnerConfig {
     RunnerConfig {
         debounce: Duration::from_millis(150),
         poll: Duration::from_millis(250),
+        full: Duration::from_secs(3600),
         backoff_min: Duration::from_millis(40),
         backoff_max: Duration::from_millis(160),
         watch,
@@ -421,5 +422,35 @@ async fn an_outdated_plan_cannot_be_approved() {
     assert_ne!(latest, old);
     handle.send(Command::Approve(latest));
     wait(&mut handle, "approved sync", is_synced).await;
+    handle.stop().await;
+}
+
+#[tokio::test]
+async fn a_change_the_server_does_not_reveal_arrives_with_the_full_round() {
+    let cloud = Cloud::new();
+    let (faulty, faults) = FaultyStorage::new(cloud.storage.clone());
+    let mut a = Dev::new("a", &cloud);
+    let mut b = Dev::with_storage("b", std::sync::Arc::new(faulty), cloud.key.clone());
+    a.write("f", "1");
+    a.sync().await;
+    b.sync().await;
+    faults.hide_changes(true);
+    let config = RunnerConfig {
+        full: Duration::from_millis(1500),
+        ..fast(false)
+    };
+    let mut handle = spawn(b.engine, config);
+    wait(&mut handle, "start", is_synced).await;
+    a.write("f", "2");
+    a.sync().await;
+    // Several polls see nothing.
+    let polled = quiet(&mut handle, Duration::from_millis(900)).await;
+    assert!(!polled.iter().any(is_synced), "{polled:?}");
+    wait(
+        &mut handle,
+        "full round",
+        |e| matches!(e, Event::Synced { report, .. } if report.written.contains_key("f")),
+    )
+    .await;
     handle.stop().await;
 }

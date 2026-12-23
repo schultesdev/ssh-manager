@@ -158,6 +158,7 @@ fn build(root: &Path, cloud: Arc<TestCloud>) -> Harness<'static, App> {
         runner: RunnerConfig {
             debounce: Duration::from_millis(100),
             poll: Duration::from_millis(150),
+            full: Duration::from_secs(3600),
             backoff_min: Duration::from_millis(150),
             backoff_max: Duration::from_millis(400),
             watch: false,

@@ -289,6 +289,7 @@ pub struct Faults {
     offline: AtomicBool,
     delay_ms: AtomicUsize,
     calls: AtomicUsize,
+    blind: AtomicBool,
     queued: Mutex<BTreeMap<Op, VecDeque<StorageError>>>,
 }
 
@@ -296,6 +297,11 @@ impl Faults {
     /// Makes every call fail like an unreachable server, or stops that.
     pub fn set_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
+    }
+
+    /// Leaves everything that could reveal a change out of listings.
+    pub fn hide_changes(&self, hide: bool) {
+        self.blind.store(hide, Ordering::SeqCst);
     }
 
     /// Delays every call.
@@ -368,7 +374,14 @@ impl RemoteStorage for FaultyStorage {
     fn list<'a>(&'a self, path: &'a str) -> BoxFuture<'a, StorageResult<Listing>> {
         Box::pin(async move {
             self.faults.enter(Op::List).await?;
-            self.inner.list(path).await
+            let mut listing = self.inner.list(path).await?;
+            if self.faults.blind.load(Ordering::SeqCst) {
+                for entry in &mut listing.children {
+                    entry.etag = Some("same".into());
+                    entry.size = None;
+                }
+            }
+            Ok(listing)
         })
     }
 

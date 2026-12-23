@@ -24,6 +24,10 @@ pub struct RunnerConfig {
     pub debounce: Duration,
     /// Interval of the check for changes in the cloud.
     pub poll: Duration,
+    /// Longest time between two complete rounds. The check only compares
+    /// markers of the server, and Nextcloud keeps the ETag when a file is
+    /// replaced by one of equal size within the same second.
+    pub full: Duration,
     /// First wait after a failure; doubles up to `backoff_max`.
     pub backoff_min: Duration,
     /// Longest wait between retries.
@@ -37,6 +41,7 @@ impl Default for RunnerConfig {
         Self {
             debounce: Duration::from_secs(10),
             poll: Duration::from_secs(60),
+            full: Duration::from_secs(15 * 60),
             backoff_min: Duration::from_secs(5),
             backoff_max: Duration::from_secs(15 * 60),
             watch: true,
@@ -167,6 +172,7 @@ pub fn spawn(engine: Engine, config: RunnerConfig) -> RunnerHandle {
     let runner = Runner {
         engine,
         poll_at: Instant::now() + config.poll,
+        round_at: Instant::now(),
         config,
         events: event_tx,
         options: PlanOptions::default(),
@@ -251,6 +257,8 @@ struct Runner {
     /// The path of the last [`Command::Resolve`], dropped again if rejected.
     last_resolved: Option<String>,
     poll_at: Instant,
+    /// Start of the last round.
+    round_at: Instant,
     last_fingerprint: Option<String>,
     /// The ssh directory as the last round started; polled in case the
     /// watcher missed a change or never started.
@@ -369,7 +377,7 @@ impl Runner {
                 .engine
                 .local_fingerprint()
                 .is_ok_and(|now| Some(&now) != self.local_fingerprint.as_ref());
-            if local_changed {
+            if local_changed || now >= self.round_at + self.config.full {
                 self.round().await;
                 return;
             }
@@ -386,7 +394,8 @@ impl Runner {
         self.debounce_at = None;
         self.dirty_since = None;
         self.retry_at = None;
-        self.poll_at = Instant::now() + self.config.poll;
+        self.round_at = Instant::now();
+        self.poll_at = self.round_at + self.config.poll;
         self.emit(Event::State(RunState::Syncing));
         self.round_fingerprint = self.engine.local_fingerprint().ok();
         let planned = self.engine.plan(&self.options).await;

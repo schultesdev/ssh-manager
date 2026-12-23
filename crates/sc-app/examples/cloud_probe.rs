@@ -78,6 +78,11 @@ async fn exercise(storage: &dyn RemoteStorage, folder: &str) -> Result<(), Box<d
     println!("ok    ETag in Auflistung: {}", listed.is_some());
     println!("info  ETag Upload == Auflistung: {}", first == listed);
 
+    // Nextcloud derives the ETag from the time in seconds and the size.
+    put(storage, &path, b"111", None).await?;
+    let same_second = list_etag(storage, &devices).await? == listed;
+    println!("info  ETag bleibt bei schnellem Überschreiben gleich: {same_second}");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
     put(storage, &path, b"two", None).await?;
     let changed = list_etag(storage, &devices).await?;
     if changed == listed {
