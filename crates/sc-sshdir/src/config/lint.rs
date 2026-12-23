@@ -1,4 +1,5 @@
-//! Lints: unknown keywords and lines that run commands or load code.
+//! Lints: unknown keywords and lines that run commands, load code or weaken
+//! the host key check.
 
 use std::path::{Component, Path};
 
@@ -28,9 +29,12 @@ pub enum RiskKind {
     Provider,
     /// `Include` of a file outside the ssh directory.
     ExternalInclude,
+    /// Weakens the check of the server's host key.
+    HostKeyCheck,
 }
 
-/// A line that executes commands, loads code or reaches outside `~/.ssh`.
+/// A line that executes commands, loads code, weakens the host key check or
+/// reaches outside `~/.ssh`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RiskyLine {
     /// Line index (0-based).
@@ -102,6 +106,17 @@ impl Document {
                         .then_some(RiskKind::Provider)
                 }
                 "match" => match_has_exec(&dir.args).then_some(RiskKind::Command),
+                "stricthostkeychecking" => matches!(first.as_deref(), Some("no" | "off" | "false"))
+                    .then_some(RiskKind::HostKeyCheck),
+                "nohostauthenticationforlocalhost" | "verifyhostkeydns" => {
+                    matches!(first.as_deref(), Some("yes" | "true"))
+                        .then_some(RiskKind::HostKeyCheck)
+                }
+                "userknownhostsfile" | "globalknownhostsfile" => dir
+                    .args
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case("none") || is_outside(a, ssh_dir, home))
+                    .then_some(RiskKind::HostKeyCheck),
                 "include" => dir
                     .args
                     .iter()
@@ -153,6 +168,18 @@ mod tests {
 
     fn doc(s: &str) -> Document {
         Document::parse(s.as_bytes())
+    }
+
+    #[test]
+    fn weakened_host_key_checks_are_risky() {
+        let d = doc(
+            "StrictHostKeyChecking no\nUserKnownHostsFile /dev/null\nStrictHostKeyChecking ask\n\
+             UserKnownHostsFile ~/.ssh/known_hosts\nVerifyHostKeyDNS yes\n",
+        );
+        let risky = d.risky_lines(Path::new("/h/.ssh"), Path::new("/h"));
+        assert!(risky.iter().all(|r| r.kind == RiskKind::HostKeyCheck));
+        let lines: Vec<usize> = risky.iter().map(|r| r.index).collect();
+        assert_eq!(lines, [0, 1, 4]);
     }
 
     #[test]

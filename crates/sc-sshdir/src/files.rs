@@ -293,7 +293,11 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<Entry>) -> bool {
     let Ok(entries) = fs::read_dir(dir) else {
         return false;
     };
-    for entry in entries.flatten() {
+    for entry in entries {
+        // A file that is silently missing here would look deleted to the sync.
+        let Ok(entry) = entry else {
+            return false;
+        };
         let name = entry.file_name();
         let path = format!("{prefix}{}", name.to_string_lossy());
         let meta = entry.metadata().ok();
