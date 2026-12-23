@@ -365,7 +365,7 @@ impl Terminal {
     pub fn ui(&mut self, ui: &mut Ui) -> Response {
         self.shared.repaint_pending.store(false, Ordering::Release);
         let font = FontId::monospace(self.font_size);
-        let cell = self.cell_size(ui, &font);
+        let (cell, letter_spacing) = render::cell_size(ui.ctx(), &font);
         let avail = ui.available_size();
         let size = vec2(finite(avail.x), finite(avail.y));
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -404,6 +404,7 @@ impl Terminal {
         let params = PaintParams {
             rect,
             cell,
+            letter_spacing,
             font: &font,
             palette: &palette,
             preedit,
@@ -421,16 +422,6 @@ impl Terminal {
             });
         }
         response
-    }
-
-    /// Cell size in points, rounded to whole pixels.
-    fn cell_size(&self, ui: &Ui, font: &FontId) -> Vec2 {
-        let ppp = ui.ctx().pixels_per_point();
-        let (width, height) = ui
-            .ctx()
-            .fonts_mut(|f| (f.glyph_width(font, 'M'), f.row_height(font)));
-        let snap = |v: f32| ((v * ppp).round().max(1.0)) / ppp;
-        vec2(snap(width), snap(height))
     }
 
     fn resize(&mut self, ui: &Ui, size: Vec2, cell: Vec2) {

@@ -474,7 +474,7 @@ fn restrict_file(file: &File, path: &Path, access: Access) -> std::io::Result<()
 }
 
 /// Creates `dir` and missing parents; new directories are private.
-pub(crate) fn ensure_dir(dir: &Path) -> std::io::Result<()> {
+pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     if dir.is_dir() {
         return Ok(());
     }

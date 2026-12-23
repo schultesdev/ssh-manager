@@ -9,7 +9,7 @@ use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{TermMode, point_to_viewport};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Rgb};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Color32, Context, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 /// Colours of a terminal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +339,8 @@ fn close(open: &mut Option<TextRun>, runs: &mut Vec<TextRun>) {
 pub(crate) struct PaintParams<'a> {
     pub rect: Rect,
     pub cell: Vec2,
+    /// See [`cell_size`].
+    pub letter_spacing: f32,
     pub font: &'a FontId,
     pub palette: &'a Palette,
     pub preedit: &'a str,
@@ -349,6 +351,7 @@ pub(crate) fn paint(painter: &Painter, snap: &Snapshot, params: &PaintParams<'_>
     let PaintParams {
         rect,
         cell,
+        letter_spacing,
         font,
         palette,
         preedit,
@@ -369,7 +372,13 @@ pub(crate) fn paint(painter: &Painter, snap: &Snapshot, params: &PaintParams<'_>
             );
         }
         for run in runs {
-            text(painter, pos2(x_of(run.col), y_of(row)), &run, font);
+            text(
+                painter,
+                pos2(x_of(run.col), y_of(row)),
+                &run,
+                font,
+                letter_spacing,
+            );
         }
         decorations(painter, cells, row, rect.min, cell);
     }
@@ -394,17 +403,39 @@ pub(crate) fn paint(painter: &Painter, snap: &Snapshot, params: &PaintParams<'_>
     scrollbar(painter, snap, rect);
 }
 
-fn text(painter: &Painter, at: Pos2, run: &TextRun, font: &FontId) {
+/// Size of a cell in points, a whole number of pixels, and the spacing that
+/// makes text advance by exactly one cell per character.
+///
+/// The advance is taken from laid-out text: `Fonts::glyph_width` ignores the
+/// scale of a font tweak, and the layout does not round to pixels.
+pub(crate) fn cell_size(ctx: &Context, font: &FontId) -> (Vec2, f32) {
+    const SAMPLE: usize = 64;
+    let galley = ctx.fonts_mut(|fonts| {
+        fonts.layout_no_wrap("M".repeat(SAMPLE), font.clone(), Color32::PLACEHOLDER)
+    });
+    let ppp = ctx.pixels_per_point();
+    let snap = |v: f32| ((v * ppp).round().max(1.0)) / ppp;
+    let advance = galley.size().x / SAMPLE as f32;
+    let cell = vec2(snap(advance), snap(galley.size().y));
+    (cell, cell.x - advance)
+}
+
+fn text(painter: &Painter, at: Pos2, run: &TextRun, font: &FontId, letter_spacing: f32) {
+    let galley = painter.layout_job(job(run, font, letter_spacing));
+    painter.galley(at, galley, run.color);
+}
+
+fn job(run: &TextRun, font: &FontId, letter_spacing: f32) -> LayoutJob {
     let format = TextFormat {
         font_id: font.clone(),
         color: run.color,
         italics: run.italic,
+        extra_letter_spacing: letter_spacing,
         ..TextFormat::default()
     };
     let mut job = LayoutJob::default();
     job.append(&run.text, 0.0, format);
-    let galley = painter.layout_job(job);
-    painter.galley(at, galley, run.color);
+    job
 }
 
 fn decorations(painter: &Painter, cells: &[CellSnap], row: usize, origin: Pos2, cell: Vec2) {
@@ -479,6 +510,38 @@ fn scrollbar(painter: &Painter, snap: &Snapshot, rect: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last character of a long line must sit in its cell, whatever the
+    /// font size, screen scale and font tweak.
+    #[test]
+    fn long_lines_stay_on_the_grid() {
+        for (tweak, ppp, size) in [(1.0, 1.0, 14.0), (1.06, 1.0, 14.0), (1.06, 1.25, 13.0)] {
+            let ctx = Context::default();
+            let mut fonts = egui::FontDefinitions::default();
+            for data in fonts.font_data.values_mut() {
+                std::sync::Arc::make_mut(data).tweak.scale = tweak;
+            }
+            ctx.set_fonts(fonts);
+            ctx.set_pixels_per_point(ppp);
+            let font = FontId::monospace(size);
+            for _ in 0..2 {
+                let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let (cell, letter_spacing) = cell_size(ui.ctx(), &font);
+                    let run = TextRun {
+                        col: 0,
+                        text: "m".repeat(200),
+                        color: Color32::WHITE,
+                        italic: false,
+                    };
+                    let galley = ui.painter().layout_job(job(&run, &font, letter_spacing));
+                    let last = galley.rows[0].glyphs[199].pos.x;
+                    let off = (last - 199.0 * cell.x).abs() * ui.ctx().pixels_per_point();
+                    assert!(off <= 1.0, "off by {off} px at {tweak}, {ppp}, {size}");
+                });
+                output.drop_without_applying_deltas();
+            }
+        }
+    }
 
     #[test]
     fn named_colour_indices() {
