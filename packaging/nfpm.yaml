@@ -31,8 +31,34 @@ contents:
   - src: packaging/icons/ssh-connect-256.png
     dst: /usr/share/icons/hicolor/256x256/apps/ssh-connect.png
 
+# The window libraries are loaded at run time, no linker check finds them.
 overrides:
   deb:
-    depends: [openssh-client, libdbus-1-3, libfontconfig1]
+    depends:
+      - openssh-client
+      - libdbus-1-3
+      - libfontconfig1
+      - libegl1
+      - libwayland-client0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+  # Library names instead of package names, which differ between distributions.
   rpm:
-    depends: [openssh-clients, dbus-libs, fontconfig]
+    depends:
+      - openssh-clients
+      - libdbus-1.so.3()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)

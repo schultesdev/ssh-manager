@@ -41,7 +41,9 @@ jobs:
           sudo apt-get install -y ./dist/*.deb
           ssh-connect --version
           docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest \
-            sh -c 'dnf install -y /dist/*.rpm && ssh-connect --version'
+            sh -c 'dnf install -y /dist/*.rpm && ssh-connect --version &&
+              dnf install -y xorg-x11-server-Xvfb xorg-x11-xauth &&
+              { timeout 10 xvfb-run -a ssh-connect; test $? = 124; }'
       - uses: actions/upload-artifact@v6
         with:
           name: linux
