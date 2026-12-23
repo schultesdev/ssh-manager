@@ -101,11 +101,12 @@ pub enum Event {
     },
     /// A first sync or re-join waits for approval.
     PlanNeedsApproval(Box<Plan>),
-    /// Conflicts wait for a decision (the rest keeps syncing).
+    /// The conflicts that wait for a decision (the rest keeps syncing),
+    /// when they changed (also to none).
     Conflicts(Vec<Conflict>),
-    /// The deletion brake stopped these.
+    /// The deletions the brake holds, when they changed (also to none).
     HeldDeletions(Vec<HeldDeletion>),
-    /// Notes of the last plan, when they changed.
+    /// Notes of the last plan, when they changed (also to none).
     Warnings(Vec<Warning>),
     /// A round failed.
     Error(String),
@@ -398,23 +399,19 @@ impl Runner {
     }
 
     fn report(&mut self, plan: &Plan) {
+        // An empty list is sent too, when it replaces a non-empty one: a
+        // front end must learn that a conflict or note is gone.
         if plan.warnings != self.last_warnings {
             self.last_warnings.clone_from(&plan.warnings);
-            if !plan.warnings.is_empty() {
-                self.emit(Event::Warnings(plan.warnings.clone()));
-            }
+            self.emit(Event::Warnings(plan.warnings.clone()));
         }
         if plan.conflicts != self.last_conflicts {
             self.last_conflicts.clone_from(&plan.conflicts);
-            if !plan.conflicts.is_empty() {
-                self.emit(Event::Conflicts(plan.conflicts.clone()));
-            }
+            self.emit(Event::Conflicts(plan.conflicts.clone()));
         }
         if plan.held_deletions != self.last_held {
             self.last_held.clone_from(&plan.held_deletions);
-            if !plan.held_deletions.is_empty() {
-                self.emit(Event::HeldDeletions(plan.held_deletions.clone()));
-            }
+            self.emit(Event::HeldDeletions(plan.held_deletions.clone()));
         }
     }
 

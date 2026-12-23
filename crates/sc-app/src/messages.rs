@@ -1,11 +1,14 @@
 //! German texts for errors of the library crates (their own messages are
 //! English and meant for logs).
 
+use oc_storage::StorageError;
 use sc_ssh::SshError;
 use sc_sshdir::config::EditError;
 use sc_sshdir::files::FileError;
 use sc_sshdir::keys::KeyError;
 use sc_sshdir::meta::MetaError;
+use sc_sync::error::SyncError;
+use sc_sync::key::KeyParseError;
 
 /// A text for the user.
 pub trait Message {
@@ -104,5 +107,139 @@ impl Message for SshError {
             Self::NoAgent => "Es läuft kein SSH-Agent.".into(),
             Self::Io(err) => err.to_string(),
         }
+    }
+}
+
+impl Message for StorageError {
+    fn message(&self) -> String {
+        match self {
+            Self::Network {
+                connectivity: true, ..
+            } => "Der Server ist nicht erreichbar.".into(),
+            Self::Network { message, .. } => format!("Netzwerkfehler: {message}"),
+            Self::Auth {
+                connectivity: true, ..
+            } => "Der Anmeldedienst ist nicht erreichbar.".into(),
+            Self::Auth { message, .. } => format!("Die Anmeldung ist fehlgeschlagen: {message}"),
+            Self::Unauthorized => "Die Anmeldung ist abgelaufen oder ungültig.".into(),
+            Self::Forbidden => "Dafür fehlt die Berechtigung auf dem Server.".into(),
+            Self::NotFound => {
+                "Der Ordner oder die Datei wurde auf dem Server nicht gefunden.".into()
+            }
+            Self::PreconditionFailed => {
+                "Die Datei wurde inzwischen auf dem Server geändert.".into()
+            }
+            Self::Locked => "Die Datei ist auf dem Server gesperrt.".into(),
+            Self::Throttled { .. } => {
+                "Der Server bremst Anfragen. Der nächste Versuch kommt später.".into()
+            }
+            Self::Server { code } => format!("Der Server meldet einen Fehler ({code})."),
+            Self::Status { code } => format!("Unerwartete Antwort des Servers ({code})."),
+            Self::InvalidUrl { url, .. } => format!("Ungültige Adresse: {url}"),
+            Self::InvalidPath { path, .. } => format!("Ungültiger Pfad: {path}"),
+            Self::Protocol(detail) => format!("Unerwartete Antwort des Servers: {detail}"),
+            _ => "Beim Zugriff auf den Server ist ein Fehler aufgetreten.".into(),
+        }
+    }
+}
+
+/// Explains in German why the engine refused a conflict resolution; `detail`
+/// is its English text.
+pub fn resolution_problem(detail: &str) -> String {
+    if detail.contains("more than two versions") {
+        "Es gibt mehr als zwei verschiedene Versionen. Entscheide dich zuerst für eine \
+         von ihnen; die übrigen kannst du danach getrennt behandeln."
+            .into()
+    } else if detail.contains("cannot be used as a new name") {
+        "Der neue Name ist nicht möglich: Er ist schon vergeben oder enthält Zeichen, \
+         die nicht synchronisiert werden können."
+            .into()
+    } else if detail.contains("the other version is a deletion") {
+        "Die andere Version ist eine Löschung, sie kann nicht unter neuem Namen \
+         behalten werden."
+            .into()
+    } else if detail.contains("no readable vault") {
+        "Von diesem Gerät liegt kein lesbarer Stand mehr in der Cloud.".into()
+    } else {
+        format!("Die Entscheidung geht nicht ({detail}).")
+    }
+}
+
+impl Message for SyncError {
+    fn message(&self) -> String {
+        match self {
+            Self::Storage(err) => err.message(),
+            Self::Files(err) => err.message(),
+            Self::Vault(err) => format!(
+                "Der Stand in der Cloud ist beschädigt oder stammt von einer neueren \
+                 Programmversion: {err}"
+            ),
+            Self::Random(_) => "Das System liefert keine Zufallszahlen.".into(),
+            Self::State(detail) => format!("Der lokale Sync-Zustand ist nicht nutzbar: {detail}"),
+            Self::KeyChanged => {
+                "Der Sync-Schlüssel wurde auf einem anderen Rechner gewechselt.".into()
+            }
+            Self::ApprovalRequired => "Der Abgleich muss zuerst bestätigt werden.".into(),
+            Self::Changed(path) => format!(
+                "{path} wurde während des Abgleichs geändert. Der Abgleich wird neu geplant."
+            ),
+            Self::InvalidResolution(detail) => resolution_problem(detail),
+            Self::UnknownDevice => "Zu diesem Gerät gibt es keine Daten mehr.".into(),
+            Self::OwnDevice => {
+                "Die Daten dieses Rechners können hier nicht entfernt werden.".into()
+            }
+        }
+    }
+}
+
+impl Message for KeyParseError {
+    fn message(&self) -> String {
+        match self {
+            Self::Version => "Dieser Schlüssel stammt von einer neueren Version von \
+                              SSH-Connect. Bitte aktualisiere die App."
+                .into(),
+            Self::Format => "Das sieht nicht wie ein Sync-Schlüssel aus. Er beginnt mit \
+                             „SC1-“ und besteht aus Gruppen von Buchstaben und Ziffern."
+                .into(),
+            Self::Checksum => "Die Prüfsumme stimmt nicht. Vermutlich hat sich ein Tippfehler \
+                               eingeschlichen, bitte prüfe den Schlüssel noch einmal."
+                .into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolution_refusals_are_explained() {
+        assert!(resolution_problem("more than two versions: settle").contains("mehr als zwei"));
+        assert!(resolution_problem("x cannot be used as a new name").contains("neue Name"));
+        assert!(resolution_problem("the other version is a deletion").contains("Löschung"));
+        assert!(resolution_problem("odd").contains("odd"));
+    }
+
+    #[test]
+    fn key_parse_errors_differ() {
+        let texts: Vec<String> = [
+            KeyParseError::Version,
+            KeyParseError::Format,
+            KeyParseError::Checksum,
+        ]
+        .iter()
+        .map(Message::message)
+        .collect();
+        assert!(texts[0] != texts[1] && texts[1] != texts[2]);
+    }
+
+    #[test]
+    fn storage_errors_are_german() {
+        let offline = StorageError::Network {
+            message: "x".into(),
+            connectivity: true,
+        };
+        assert!(offline.message().contains("nicht erreichbar"));
+        assert!(SyncError::KeyChanged.message().contains("Schlüssel"));
     }
 }
