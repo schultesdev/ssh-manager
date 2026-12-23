@@ -4,7 +4,9 @@
 //! - [`store`]: everything the GUI knows about `~/.ssh`, and its only write path.
 //! - [`core`]: what every view gets: store, settings, tasks, toasts, actions.
 //! - [`gui`]: the window and its views.
+//! - [`autostart`]: start with the system.
 
+pub mod autostart;
 pub mod core;
 pub mod gui;
 pub mod icon;
