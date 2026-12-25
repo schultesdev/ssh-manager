@@ -1,16 +1,19 @@
-//! The page "Verbindungen", driven through the whole window.
+//! The connections: list, menu, editor. Driven through the whole window.
 #![allow(clippy::unwrap_used)]
 
 mod common;
 
 use std::path::Path;
 
-use common::{harness, read_ssh, shot, write_ssh};
+use common::{
+    SETTLE, click_button, close_panel, edit_host, harness, host_menu, mark_host, open_page,
+    read_ssh, shot, write_ssh,
+};
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use sc_app::gui::App;
+use sc_app::gui::{App, MainView, SidePanel};
 
 const CONFIG: &str = "\
 # Arbeit
@@ -61,18 +64,13 @@ fn open(root: &Path) -> H {
 
 fn click(h: &mut H, label: &str) {
     h.get_by_label(label).click();
-    h.run_steps(3);
+    h.run_steps(SETTLE);
 }
 
 /// Clicks the button of the dialog on top (the page below is still in the tree).
 fn click_top(h: &mut H, label: &str) {
     h.get_all_by_label(label).last().unwrap().click();
-    h.run_steps(3);
-}
-
-fn click_host(h: &mut H, alias: &str) {
-    h.get_by_role_and_label(Role::Button, alias).click();
-    h.run_steps(3);
+    h.run_steps(SETTLE);
 }
 
 fn replace(h: &mut H, label: &str, text: &str) {
@@ -103,8 +101,65 @@ fn the_list_shows_hosts_grouped_with_summary_and_rules() {
     assert!(exists(&h, "web") && exists(&h, "db"));
     assert!(exists(&h, "Allgemeine Regeln"));
     shot(&mut h, "hosts-list");
-    click_host(&mut h, "web");
+    mark_host(&mut h, "web");
     shot(&mut h, "hosts-selected");
+}
+
+#[test]
+fn a_click_only_marks_and_the_editor_opens_on_demand() {
+    let dir = sandbox();
+    let mut h = open(dir.path());
+    mark_host(&mut h, "web");
+    assert!(!exists(&h, "HostName"), "no form after a click");
+    assert!(exists(&h, "Kein Terminal geöffnet"), "the terminals stay");
+    for button in ["Verbinden: web", "Bearbeiten: web", "Weitere Aktionen: web"] {
+        assert!(exists(&h, button), "{button}");
+    }
+    click(&mut h, "Bearbeiten: web");
+    assert!(exists(&h, "HostName"));
+    shot(&mut h, "hosts-editor");
+    click(&mut h, "Schließen");
+    assert!(!exists(&h, "HostName"), "closes without a question");
+    host_menu(&mut h, "db", "Bearbeiten");
+    assert_eq!(
+        h.get_by_label("HostName").value().as_deref(),
+        Some("10.0.0.5")
+    );
+}
+
+#[test]
+fn the_right_mouse_button_opens_the_menu_of_the_row() {
+    const ENTRIES: [&str; 7] = [
+        "Verbinden",
+        "Startart",
+        "Bearbeiten",
+        "Duplizieren",
+        "Tunnel anlegen",
+        "Effektive Einstellungen (ssh -G)",
+        "Löschen",
+    ];
+    let dir = sandbox();
+    let mut h = open(dir.path());
+    // On the row, and on a button of the marked row.
+    for target in ["db", "Bearbeiten: db"] {
+        h.get_by_role_and_label(Role::Button, target)
+            .click_secondary();
+        h.run_steps(3);
+        for entry in ENTRIES {
+            assert!(exists(&h, entry), "{entry} on {target}");
+        }
+        assert!(exists(&h, "Verbinden: db"), "the row is marked");
+        shot(&mut h, "hosts-context-menu");
+        h.key_press(Key::Escape);
+        h.run_steps(3);
+        assert!(!exists(&h, "Duplizieren"));
+    }
+    mark_host(&mut h, "db");
+    click(&mut h, "Weitere Aktionen: db");
+    for entry in ENTRIES {
+        assert!(exists(&h, entry), "{entry} behind the button");
+    }
+    shot(&mut h, "hosts-menu");
 }
 
 #[test]
@@ -134,7 +189,7 @@ fn search_filters_by_alias_host_name_and_tags() {
 fn editing_one_field_writes_only_that_line_after_the_preview() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
+    edit_host(&mut h, "web");
     replace(&mut h, "User", "alice");
     shot(&mut h, "hosts-dirty");
     click(&mut h, "Speichern");
@@ -151,7 +206,7 @@ fn editing_one_field_writes_only_that_line_after_the_preview() {
         CONFIG.replace("User bob", "User alice")
     );
     assert!(exists(&h, "web"));
-    assert!(!exists(&h, "Nicht gespeichert"));
+    assert!(!exists(&h, "HostName"), "saving closes the editor");
 }
 
 fn exists_containing(h: &H, text: &str) -> bool {
@@ -159,23 +214,35 @@ fn exists_containing(h: &H, text: &str) -> bool {
 }
 
 #[test]
-fn leaving_a_dirty_form_asks_and_keeps_the_input_on_cancel() {
+fn closing_a_dirty_form_asks_and_keeps_the_input_on_cancel() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
+    edit_host(&mut h, "web");
     replace(&mut h, "User", "alice");
-    click_host(&mut h, "db");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
     assert!(exists(&h, "Änderungen verwerfen?"));
     shot(&mut h, "hosts-discard");
     click_top(&mut h, "Abbrechen");
     assert!(!exists(&h, "Änderungen verwerfen?"));
     assert_eq!(h.get_by_label("User").value().as_deref(), Some("alice"));
-    click_host(&mut h, "db");
+    // A click beside the dialog is no answer.
+    h.event(egui::Event::PointerMoved(egui::pos2(20.0, 400.0)));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: egui::pos2(20.0, 400.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run_steps(3);
+    assert_eq!(h.get_by_label("User").value().as_deref(), Some("alice"));
+    click(&mut h, "Schließen");
     click_top(&mut h, "Verwerfen");
-    assert_eq!(
-        h.get_by_label("HostName").value().as_deref(),
-        Some("10.0.0.5")
-    );
+    assert!(!exists(&h, "HostName"));
+    edit_host(&mut h, "web");
+    assert_eq!(h.get_by_label("User").value().as_deref(), Some("bob"));
     assert_eq!(read_ssh(dir.path(), "config"), CONFIG);
 }
 
@@ -183,7 +250,7 @@ fn leaving_a_dirty_form_asks_and_keeps_the_input_on_cancel() {
 fn a_change_on_disk_during_the_preview_keeps_the_users_input() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
+    edit_host(&mut h, "web");
     replace(&mut h, "User", "alice");
     click(&mut h, "Speichern");
     let foreign = CONFIG.replace("Port 2222", "Port 2200");
@@ -210,7 +277,7 @@ fn a_change_on_disk_during_the_preview_keeps_the_users_input() {
 fn an_unchanged_form_follows_changes_on_disk() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
+    edit_host(&mut h, "web");
     write_ssh(
         dir.path(),
         "config",
@@ -293,8 +360,7 @@ fn a_host_only_for_this_machine_goes_to_config_local_with_an_include() {
 fn deleting_warns_about_tunnel_profiles_and_removes_the_metadata() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "db");
-    click(&mut h, "Löschen");
+    host_menu(&mut h, "db", "Löschen");
     assert!(exists(&h, "„db“ löschen?"));
     assert!(exists_containing(&h, "Datenbank"));
     shot(&mut h, "hosts-delete");
@@ -302,14 +368,14 @@ fn deleting_warns_about_tunnel_profiles_and_removes_the_metadata() {
     let config = read_ssh(dir.path(), "config");
     assert!(!config.contains("Host db") && config.contains("Host web"));
     assert!(!read_ssh(dir.path(), "ssh-connect.yaml").contains("  db:"));
-    assert!(!exists(&h, "HostName"));
+    assert!(!exists(&h, "db"));
 }
 
 #[test]
 fn renaming_moves_the_metadata_and_the_tunnel_profiles() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "db");
+    edit_host(&mut h, "db");
     replace(&mut h, "Namen", "datenbank");
     click(&mut h, "Speichern");
     click_top(&mut h, "Speichern");
@@ -321,13 +387,17 @@ fn renaming_moves_the_metadata_and_the_tunnel_profiles() {
     assert!(meta.contains("host: datenbank"), "{meta}");
     assert!(read_ssh(dir.path(), "config").contains("Host datenbank\n"));
     assert!(exists(&h, "datenbank"));
+    assert!(
+        exists(&h, "Bearbeiten: datenbank"),
+        "the mark follows the new name"
+    );
 }
 
 #[test]
 fn metadata_alone_is_saved_without_touching_the_config() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "db");
+    edit_host(&mut h, "db");
     replace(&mut h, "Tags", "intern, db");
     click(&mut h, "Speichern");
     assert!(!exists(&h, "Datei: config"), "no diff for metadata only");
@@ -340,7 +410,7 @@ fn metadata_alone_is_saved_without_touching_the_config() {
 fn other_options_are_listed_and_the_raw_tab_edits_the_block() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
+    edit_host(&mut h, "web");
     assert!(exists(&h, "Option hinzufügen"));
     h.get_by_label("Option hinzufügen").scroll_to_me();
     h.run_steps(20);
@@ -397,13 +467,14 @@ fn an_earlier_line_that_wins_and_inherited_values_are_shown() {
         "Host a\n    User first\n    User second\n\nHost b\n    HostName b.example.com\n\nHost *\n    User star\n    IdentityFile ~/.ssh/id_star\n",
     );
     let mut h = open(dir.path());
-    click_host(&mut h, "a");
+    edit_host(&mut h, "a");
     assert!(exists_containing(
         &h,
         "wird überschrieben durch config, Zeile 2"
     ));
     shot(&mut h, "hosts-overridden");
-    click_host(&mut h, "b");
+    click(&mut h, "Schließen");
+    edit_host(&mut h, "b");
     assert!(exists_containing(&h, "gilt aus config, Zeile 9: star"));
     assert!(exists_containing(
         &h,
@@ -416,8 +487,7 @@ fn an_earlier_line_that_wins_and_inherited_values_are_shown() {
 fn duplicating_creates_an_unsaved_copy_with_a_free_name() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
-    click(&mut h, "Duplizieren");
+    host_menu(&mut h, "web", "Duplizieren");
     assert_eq!(
         h.get_by_label("Namen").value().as_deref(),
         Some("web-kopie")
@@ -429,6 +499,28 @@ fn duplicating_creates_an_unsaved_copy_with_a_free_name() {
     assert!(config.contains("Host web-kopie\n"));
     assert_eq!(config.matches("LocalForward 8080 localhost:80").count(), 2);
     assert_eq!(config.matches("IdentityFile").count(), 4);
+}
+
+#[test]
+fn a_copy_of_a_local_host_stays_local() {
+    let dir = sandbox();
+    write_ssh(
+        dir.path(),
+        "config",
+        &format!("Include config.local\n\n{CONFIG}"),
+    );
+    write_ssh(
+        dir.path(),
+        "config.local",
+        "Host privat\n    HostName home.example.org\n",
+    );
+    let mut h = open(dir.path());
+    let before = read_ssh(dir.path(), "config");
+    host_menu(&mut h, "privat", "Duplizieren");
+    click(&mut h, "Speichern");
+    click_top(&mut h, "Speichern");
+    assert!(read_ssh(dir.path(), "config.local").contains("Host privat-kopie\n"));
+    assert_eq!(read_ssh(dir.path(), "config"), before);
 }
 
 #[test]
@@ -459,11 +551,11 @@ fn files_outside_of_the_ssh_directory_are_read_only() {
         &format!("Include {}\n{CONFIG}", outside.display()),
     );
     let mut h = open(dir.path());
-    click_host(&mut h, "fremd");
+    edit_host(&mut h, "fremd");
     assert!(exists_containing(&h, "außerhalb von ~/.ssh"));
     shot(&mut h, "hosts-readonly");
-    h.get_by_label("Löschen").click();
-    h.run_steps(2);
+    click(&mut h, "Schließen");
+    host_menu(&mut h, "fremd", "Löschen");
     assert!(!exists(&h, "„fremd“ löschen?"));
     assert_eq!(
         std::fs::read_to_string(&outside).unwrap(),
@@ -484,7 +576,7 @@ mod ssh_g {
         let ssh = dir.join("fake-ssh");
         std::fs::write(
             &ssh,
-            "#!/bin/sh\necho \"hostname fake.example.com\"\necho \"user bob\"\n",
+            "#!/bin/sh\nsleep 0.5\necho \"hostname fake.example.com\"\necho \"user bob\"\n",
         )
         .unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -525,9 +617,10 @@ mod ssh_g {
         let tools = tempfile::tempdir().unwrap();
         let _requests = fake_ssh(tools.path(), &mut h);
         h.run_steps(3);
-        click_host(&mut h, "web");
         assert!(!exists(&h, "Effektive Einstellungen für „web“"));
-        click(&mut h, "Effektive Einstellungen (ssh -G)");
+        host_menu(&mut h, "web", "Effektive Einstellungen (ssh -G)");
+        // The answer belongs to no panel.
+        close_panel(&mut h);
         wait_for(&mut h, "Effektive Einstellungen für „web“");
         assert!(exists_containing(&h, "hostname fake.example.com"));
         shot(&mut h, "hosts-ssh-g");
@@ -547,52 +640,53 @@ mod ssh_g {
         let tools = tempfile::tempdir().unwrap();
         let _requests = fake_ssh(tools.path(), &mut h);
         h.run_steps(3);
-        click_host(&mut h, "web");
-        click(&mut h, "Effektive Einstellungen (ssh -G)");
+        host_menu(&mut h, "web", "Effektive Einstellungen (ssh -G)");
         assert!(exists(&h, "Match exec in der Konfiguration"));
         shot(&mut h, "hosts-match-exec");
         click_top(&mut h, "Abbrechen");
         h.run_steps(5);
         assert!(!exists(&h, "Effektive Einstellungen für „web“"));
-        click(&mut h, "Effektive Einstellungen (ssh -G)");
+        host_menu(&mut h, "web", "Effektive Einstellungen (ssh -G)");
         click_top(&mut h, "Trotzdem ausführen");
         wait_for(&mut h, "Effektive Einstellungen für „web“");
     }
 }
 
 #[test]
-fn connect_and_tunnel_buttons_hand_over_to_the_other_pages() {
+fn the_menu_offers_launch_modes_and_a_new_tunnel() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    click_host(&mut h, "web");
-    click(&mut h, "Startart");
+    host_menu(&mut h, "web", "Startart");
     assert!(exists(&h, "Lokale Shell") && exists(&h, "Externes Terminal"));
     shot(&mut h, "hosts-launch-menu");
-    click(&mut h, "Lokale Shell");
-    click(&mut h, "Verbinden");
-    click(&mut h, "Tunnel anlegen");
-    assert!(!exists(&h, "Verbinden"), "the tunnel page is shown");
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    host_menu(&mut h, "web", "Tunnel anlegen");
+    assert!(exists(&h, "Neues Tunnel-Profil"), "the editor is open");
+    assert_eq!(h.state().side_panel(), Some(SidePanel::Tunnels));
 }
 
 #[test]
-fn a_double_click_on_a_row_is_handled_like_two_clicks() {
+fn an_open_editor_survives_nothing_but_an_answer() {
     let dir = sandbox();
     let mut h = open(dir.path());
-    let pos = h.get_by_role_and_label(Role::Button, "db").rect().center();
-    h.event(egui::Event::PointerMoved(pos));
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-        }
-    }
+    edit_host(&mut h, "web");
+    replace(&mut h, "User", "alice");
+    // Not through the pointer, which the dialog blocks anyway.
+    h.get_by_role_and_label(Role::Button, "Neu")
+        .click_accesskit();
     h.run_steps(3);
-    assert!(
-        exists(&h, "Verbinden"),
-        "the host is selected, the page stays"
-    );
+    assert_eq!(h.get_by_label("User").value().as_deref(), Some("alice"));
+}
+
+#[test]
+fn a_page_of_the_menu_hides_the_list_and_keeps_the_mark() {
+    let dir = sandbox();
+    let mut h = open(dir.path());
+    mark_host(&mut h, "db");
+    open_page(&mut h, "Einstellungen");
+    assert!(!exists(&h, "db"));
+    click_button(&mut h, "Verbindungen");
+    assert_eq!(h.state().main_view(), MainView::Terminals);
+    assert!(exists(&h, "Bearbeiten: db"));
 }

@@ -15,28 +15,11 @@ use crate::settings::Settings;
 use crate::store::Store;
 use crate::task::Task;
 
-/// The pages of the main window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Page {
-    /// Host list and editor.
-    Hosts,
-    /// Terminal tabs.
-    Terminals,
-    /// Tunnel profiles.
-    Tunnels,
-    /// Key management.
-    Keys,
-    /// Cloud sync.
-    Sync,
-    /// Settings of this machine.
-    Settings,
-}
-
 /// A request from one view to another, handled after the frame.
 #[derive(Debug)]
 pub enum Action {
-    /// Show a page.
-    Go(Page),
+    /// Show the list of connections.
+    ShowHosts,
     /// Open a session; `None` uses the mode from the metadata.
     Connect {
         /// Host alias.

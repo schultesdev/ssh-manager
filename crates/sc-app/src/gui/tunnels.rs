@@ -15,13 +15,14 @@ use std::hash::{BuildHasher, Hasher};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use egui::{Align, Layout, RichText, ScrollArea, Ui};
+use egui::{Align, Id, Layout, Popup, RichText, ScrollArea, Ui};
 use sc_ssh::SshError;
 use sc_ssh::tunnel::{TunnelEvent, TunnelEventKind, TunnelManager, TunnelSpec, TunnelState};
 use sc_sshdir::meta::{Forward, TunnelProfile};
 
 use self::editor::{Busy, Checked, Editor, Outcome};
 use super::askpass::{escaped, sanitize};
+use super::icons::{self, Icon};
 use super::theme;
 use crate::core::{Action, Core};
 use crate::messages::Message;
@@ -90,7 +91,7 @@ enum Do {
     Delete(String),
 }
 
-/// The page "Tunnel".
+/// The tunnel profiles in the side panel and their dialogs.
 pub struct TunnelsView {
     manager: Option<Arc<TunnelManager>>,
     events: Option<mpsc::Receiver<TunnelEvent>>,
@@ -281,6 +282,14 @@ impl TunnelsView {
         self.live.values().filter(|live| live.is_active()).count()
     }
 
+    /// Number of tunnels that gave up.
+    pub fn failed_count(&self) -> usize {
+        self.live
+            .values()
+            .filter(|live| matches!(live.state, TunnelState::Failed { .. }))
+            .count()
+    }
+
     /// Stops all tunnels.
     pub async fn shutdown(&mut self) {
         if let Some(manager) = self.manager.take() {
@@ -462,19 +471,16 @@ impl TunnelsView {
         core.success("Das Tunnel-Profil ist gelöscht.");
     }
 
-    /// Draws the page.
-    pub fn ui(&mut self, core: &mut Core, ui: &mut Ui) {
+    /// Draws the profiles into the side panel.
+    pub fn panel_ui(&mut self, core: &mut Core, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let mut todo = None;
-        theme::content_column(ui, |ui| {
-            self.header(core, ui);
-            ui.add_space(8.0);
-            if core.store.meta.tunnels.is_empty() {
-                self.empty(core, ui);
-            } else {
-                todo = self.cards(core, ui);
-            }
-        });
+        self.header(core, ui);
+        if core.store.meta.tunnels.is_empty() {
+            self.empty(core, ui);
+        } else {
+            todo = self.cards(core, ui);
+        }
         if self
             .live
             .values()
@@ -497,24 +503,13 @@ impl TunnelsView {
             Some(Do::Delete(id)) => self.delete = Some(id),
             None => {}
         }
-        self.dialogs(core, &ctx);
     }
 
     fn header(&mut self, core: &Core, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Tunnel").size(22.0).strong());
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::primary(ui, "Neues Profil").clicked() {
-                    let host = core
-                        .store
-                        .tree
-                        .hosts()
-                        .first()
-                        .map(|entry| entry.alias.clone());
-                    self.editor = Some(Editor::new(&host.unwrap_or_default(), &[]));
-                }
-            });
-        });
+        ui.add_space(4.0);
+        if !core.store.meta.tunnels.is_empty() && theme::primary(ui, "Neues Profil").clicked() {
+            self.new_profile(core);
+        }
         if let Err(reason) = &core.ssh {
             ui.add_space(6.0);
             theme::card().show(ui, |ui| {
@@ -532,6 +527,14 @@ impl TunnelsView {
                 );
             });
         }
+        ui.add_space(8.0);
+    }
+
+    /// Opens the editor for a profile of the first host.
+    fn new_profile(&mut self, core: &Core) {
+        let hosts = core.store.tree.hosts();
+        let host = hosts.first().map(|entry| entry.alias.clone());
+        self.editor = Some(Editor::new(&host.unwrap_or_default(), &[]));
     }
 
     fn empty(&mut self, core: &Core, ui: &mut Ui) {
@@ -543,13 +546,7 @@ impl TunnelsView {
             "Ein Profil öffnet Weiterleitungen zu einem Host, zum Beispiel zu einer Datenbank.",
             Some("Neues Profil"),
         ) {
-            let host = core
-                .store
-                .tree
-                .hosts()
-                .first()
-                .map(|entry| entry.alias.clone());
-            self.editor = Some(Editor::new(&host.unwrap_or_default(), &[]));
+            self.new_profile(core);
         }
     }
 
@@ -564,6 +561,7 @@ impl TunnelsView {
         profiles.sort_by_cached_key(|(id, profile)| (profile.name.to_lowercase(), id.clone()));
         let mut todo = None;
         ScrollArea::vertical()
+            .id_salt("tunnel_list")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (id, profile) in &profiles {
@@ -589,22 +587,32 @@ impl TunnelsView {
         let startable = core.ssh.is_ok() && host_known;
         theme::card().show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let name = sanitize(&profile.name, 80, false);
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(sanitize(&profile.name, 80, false))
-                        .size(16.0)
-                        .strong(),
-                );
-                let wait = live.retry_at.map(|at| at.saturating_duration_since(now));
-                let (text, color) = status::pill(&live.state, wait);
-                theme::pill(ui, color, text);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if theme::danger(ui, "Löschen").clicked() {
-                        todo = Some(Do::Delete(id.to_owned()));
-                    }
-                    if theme::quiet(ui, "Bearbeiten").clicked() {
-                        todo = Some(Do::Edit(id.to_owned()));
-                    }
+                    let (_, rect) = ui.allocate_space(egui::Vec2::splat(28.0));
+                    let more = icons::button_at(
+                        ui,
+                        rect,
+                        Id::unique(("tunnel-more", id)),
+                        Icon::More,
+                        &format!("Weitere Aktionen: {name}"),
+                        "Weitere Aktionen",
+                    );
+                    Popup::menu(&more).show(|ui| {
+                        if ui.button("Bearbeiten").clicked() {
+                            todo = Some(Do::Edit(id.to_owned()));
+                        }
+                        let delete = RichText::new("Löschen").color(palette.error);
+                        if ui.button(delete).clicked() {
+                            todo = Some(Do::Delete(id.to_owned()));
+                        }
+                        // A click closes the menu by itself, the keyboard
+                        // does not.
+                        if todo.is_some() {
+                            ui.close();
+                        }
+                    });
                     if active {
                         if theme::quiet(ui, "Stoppen").clicked() {
                             todo = Some(Do::Stop(id.to_owned()));
@@ -627,31 +635,28 @@ impl TunnelsView {
                             todo = Some(Do::Start(id.to_owned()));
                         }
                     }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        theme::ellipsis(ui, RichText::new(&name).size(15.0).strong())
+                            .on_hover_text(&name);
+                    });
                 });
             });
             ui.horizontal_wrapped(|ui| {
+                let wait = live.retry_at.map(|at| at.saturating_duration_since(now));
+                let (text, color) = status::pill(&live.state, wait);
+                theme::pill(ui, color, text);
                 ui.label(
                     RichText::new(format!("Host {}", sanitize(&profile.host, 80, false)))
                         .color(palette.text_dim),
                 );
                 if !host_known {
-                    theme::chip(palette.error.gamma_multiply(0.2)).show(ui, |ui| {
-                        ui.label(RichText::new("Host fehlt").color(palette.error).size(12.0));
-                    });
+                    theme::tag(ui, palette.error, "Host fehlt");
                 }
                 if profile.autostart {
-                    theme::chip(palette.accent_dim).show(ui, |ui| {
-                        ui.label(RichText::new("Autostart").color(palette.accent).size(12.0));
-                    });
+                    theme::tag(ui, palette.accent, "Autostart");
                 }
                 if !forwards::open_binds(&profile.forwards).is_empty() {
-                    theme::chip(palette.warning.gamma_multiply(0.2)).show(ui, |ui| {
-                        ui.label(
-                            RichText::new("Von außen erreichbar")
-                                .color(palette.warning)
-                                .size(12.0),
-                        );
-                    });
+                    theme::tag(ui, palette.warning, "Von außen erreichbar");
                 }
             });
             ui.add_space(4.0);
@@ -697,15 +702,12 @@ impl TunnelsView {
         let palette = theme::palette();
         if changed {
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Das Profil wurde geändert, der laufende Tunnel nutzt noch die alte Fassung.")
-                        .color(palette.warning),
-                );
-                if theme::quiet(ui, "Neu starten").clicked() {
-                    *todo = Some(Do::Restart(id.to_owned()));
-                }
-            });
+            let text =
+                "Das Profil wurde geändert, der laufende Tunnel nutzt noch die alte Fassung.";
+            ui.add(egui::Label::new(RichText::new(text).color(palette.warning)).wrap());
+            if theme::quiet(ui, "Neu starten").clicked() {
+                *todo = Some(Do::Restart(id.to_owned()));
+            }
         }
         if let TunnelState::Failed { kind, message } = &live.state {
             ui.add_space(6.0);
@@ -770,7 +772,9 @@ impl TunnelsView {
         }
     }
 
-    fn dialogs(&mut self, core: &mut Core, ctx: &egui::Context) {
+    /// Draws the dialogs. They belong to no panel, so this is called in every
+    /// frame: the editor also opens from the menu of a connection.
+    pub fn dialogs(&mut self, core: &mut Core, ctx: &egui::Context) {
         self.editor_dialog(core, ctx);
         self.delete_dialog(core, ctx);
         self.start_dialog(core, ctx);

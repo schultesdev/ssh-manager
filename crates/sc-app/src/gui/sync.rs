@@ -442,6 +442,12 @@ impl SyncView {
                 .count()
     }
 
+    /// Whether something waits for the user or keeps the sync from running
+    /// until the user does something. Being offline is no such thing.
+    pub fn needs_attention(&self) -> bool {
+        self.attention_count() > 0 || self.problem.is_some() || self.live.key_changed
+    }
+
     fn mirror_settings(&mut self, core: &Core) {
         self.configured = core.settings.sync.is_some();
         self.enabled = core.settings.sync.as_ref().is_some_and(|a| a.enabled);

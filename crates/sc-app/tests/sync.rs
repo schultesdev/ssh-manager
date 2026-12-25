@@ -295,12 +295,7 @@ impl Machine {
     }
 
     fn go_to_sync(&mut self) {
-        self.harness
-            .get_all_by_label("Sync")
-            .next()
-            .unwrap()
-            .click();
-        self.harness.run_steps(2);
+        common::open_page(&mut self.harness, "Sync");
     }
 }
 
@@ -512,6 +507,13 @@ fn two_private_keys_with_one_name_are_kept_both() {
         m[1].visible("Beide behalten…")
     });
     assert_eq!(m2.app().sync_view().attention_count(), 1);
+    assert!(m2.app().sync_view().needs_attention());
+    let menu = m2
+        .harness
+        .get_by_role_and_label(Role::Button, "Menü")
+        .accesskit_node()
+        .description();
+    assert!(menu.is_some_and(|text| text.contains("Sync")));
     m2.shot("conflict");
     m2.click("Beide behalten…");
     m2.shot("conflict-keep-both");

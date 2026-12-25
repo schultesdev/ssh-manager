@@ -1,8 +1,13 @@
-//! The main window: navigation, messages, closing, and routing of
-//! [`Action`]s between the views.
+//! The main window: rail, side panel, main area, messages, closing, and
+//! routing of [`Action`]s between the views.
+//!
+//! The terminals are the main area. The rail on the left opens a list beside
+//! them (connections or tunnels) and has a menu with the pages that are
+//! needed rarely; those take the place of list and terminals.
 
 pub mod askpass;
 pub mod hosts;
+pub mod icons;
 pub mod keys;
 pub mod settings;
 pub mod sync;
@@ -13,20 +18,46 @@ pub mod tunnels;
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, CentralPanel, Panel, RichText, Ui, ViewportCommand};
+use egui::{
+    Align, Align2, Button, CentralPanel, Layout, Panel, Popup, RectAlign, RichText, Ui,
+    ViewportCommand,
+};
 
-use crate::core::{Action, Core, Page, ToastKind};
+use crate::core::{Action, Core, ToastKind};
 use crate::paths::AppPaths;
+use icons::{Icon, Mark};
 
-/// Navigation entries in display order.
-const PAGES: [(Page, &str); 6] = [
-    (Page::Hosts, "Verbindungen"),
-    (Page::Terminals, "Terminals"),
-    (Page::Tunnels, "Tunnel"),
-    (Page::Keys, "Schlüssel"),
-    (Page::Sync, "Sync"),
-    (Page::Settings, "Einstellungen"),
+/// What the main area shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainView {
+    /// Terminal tabs.
+    Terminals,
+    /// Key management.
+    Keys,
+    /// Cloud sync.
+    Sync,
+    /// Settings of this machine.
+    Settings,
+}
+
+/// The list in the side panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidePanel {
+    /// Connections.
+    Hosts,
+    /// Tunnel profiles.
+    Tunnels,
+}
+
+/// The pages behind the menu of the rail, in display order.
+const PAGES: [(MainView, &str); 3] = [
+    (MainView::Keys, "Schlüssel"),
+    (MainView::Sync, "Sync"),
+    (MainView::Settings, "Einstellungen"),
 ];
+
+/// Width of the rail.
+const RAIL_WIDTH: f32 = 52.0;
 
 /// How often `~/.ssh` is checked for changes by other programs.
 const RELOAD_INTERVAL: Duration = Duration::from_secs(2);
@@ -35,7 +66,10 @@ const RELOAD_INTERVAL: Duration = Duration::from_secs(2);
 pub struct App {
     /// Shared state.
     pub core: Core,
-    page: Page,
+    main: MainView,
+    /// The list that is or was shown last.
+    panel: SidePanel,
+    panel_open: bool,
     hosts: hosts::HostsView,
     terminals: terminals::TerminalsView,
     tunnels: tunnels::TunnelsView,
@@ -75,7 +109,9 @@ impl App {
         let tunnels = tunnels::TunnelsView::new(&mut core);
         let sync = sync::SyncView::with_options(&mut core, sync_options);
         Self {
-            page: Page::Hosts,
+            main: MainView::Terminals,
+            panel: SidePanel::Hosts,
+            panel_open: true,
             hosts: hosts::HostsView::default(),
             terminals: terminals::TerminalsView::default(),
             tunnels,
@@ -92,41 +128,118 @@ impl App {
         }
     }
 
+    /// The tunnels, for tests.
+    pub fn tunnels_view(&self) -> &tunnels::TunnelsView {
+        &self.tunnels
+    }
+
     /// The page "Sync", for tests and the tray.
     pub fn sync_view(&self) -> &sync::SyncView {
         &self.sync
     }
 
-    fn navigation(&mut self, ui: &mut Ui) {
-        let palette = theme::palette();
-        ui.add_space(10.0);
-        ui.label(RichText::new("SSH-Connect").size(17.0).strong());
-        ui.add_space(12.0);
-        for (page, label) in PAGES {
-            let count = match page {
-                Page::Terminals => self.terminals.open_count(),
-                Page::Tunnels => self.tunnels.active_count(),
-                Page::Sync => self.sync.attention_count(),
-                _ => 0,
-            };
-            let color = if page == Page::Sync {
-                palette.warning
-            } else {
-                palette.success
-            };
-            ui.horizontal(|ui| {
-                let width = ui.available_width() - if count > 0 { 34.0 } else { 0.0 };
-                let button =
-                    egui::Button::selectable(self.page == page, (label, egui::Atom::grow()))
-                        .min_size(egui::vec2(width, 32.0));
-                if ui.add(button).clicked() {
-                    self.page = page;
-                }
-                if count > 0 {
-                    theme::badge(ui, count as u64, color);
+    /// What the main area shows.
+    pub fn main_view(&self) -> MainView {
+        self.main
+    }
+
+    /// The visible list, if any. The pages of the menu hide it.
+    pub fn side_panel(&self) -> Option<SidePanel> {
+        (self.panel_open && self.main == MainView::Terminals).then_some(self.panel)
+    }
+
+    fn show_panel(&mut self, panel: SidePanel) {
+        self.main = MainView::Terminals;
+        self.panel = panel;
+        self.panel_open = true;
+    }
+
+    /// A click on an icon of the rail: closes the list if it is the visible
+    /// one, otherwise shows it.
+    fn toggle_panel(&mut self, panel: SidePanel) {
+        if self.side_panel() == Some(panel) {
+            self.panel_open = false;
+            self.terminals.focus();
+        } else {
+            self.show_panel(panel);
+        }
+    }
+
+    fn rail(&mut self, ui: &mut Ui) {
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.add_space(8.0);
+        let shown = self.side_panel();
+        let hosts = icons::rail_button(
+            ui,
+            Icon::Hosts,
+            "Verbindungen",
+            None,
+            shown == Some(SidePanel::Hosts),
+            Mark::None,
+        );
+        if hosts.clicked() {
+            self.toggle_panel(SidePanel::Hosts);
+        }
+        let (active, failed) = (self.tunnels.active_count(), self.tunnels.failed_count());
+        let (mark, state) = match (active, failed) {
+            (0, 0) => (Mark::None, None),
+            (_, 0) => (Mark::Count(active), Some(format!("{active} aktiv"))),
+            (0, _) => (Mark::Failed, Some(format!("{failed} fehlgeschlagen"))),
+            _ => (
+                Mark::Failed,
+                Some(format!("{failed} fehlgeschlagen, {active} aktiv")),
+            ),
+        };
+        let tunnels = icons::rail_button(
+            ui,
+            Icon::Tunnels,
+            "Tunnel",
+            state.as_deref(),
+            shown == Some(SidePanel::Tunnels),
+            mark,
+        );
+        if tunnels.clicked() {
+            self.toggle_panel(SidePanel::Tunnels);
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.add_space(8.0);
+            self.menu(ui);
+        });
+    }
+
+    /// The gear and its menu.
+    fn menu(&mut self, ui: &mut Ui) {
+        let attention = self.sync.needs_attention();
+        let (mark, state) = if attention {
+            (
+                Mark::Attention,
+                Some("Der Sync braucht deine Aufmerksamkeit"),
+            )
+        } else {
+            (Mark::None, None)
+        };
+        let on_page = self.main != MainView::Terminals;
+        let gear = icons::rail_button(ui, Icon::Menu, "Menü", state, on_page, mark);
+        Popup::menu(&gear)
+            .align(RectAlign::RIGHT_END)
+            .gap(6.0)
+            .show(|ui| {
+                ui.set_min_width(170.0);
+                for (page, name) in PAGES {
+                    let button = ui.add(Button::selectable(self.main == page, name));
+                    if attention && page == MainView::Sync {
+                        let center = button.rect.right_center() - egui::vec2(12.0, 0.0);
+                        ui.painter()
+                            .circle_filled(center, 4.5, theme::palette().warning);
+                    }
+                    if button.clicked() {
+                        self.main = page;
+                        // A click closes the menu by itself, the keyboard
+                        // does not.
+                        ui.close();
+                    }
                 }
             });
-        }
     }
 
     fn banners(&mut self, ui: &mut Ui) {
@@ -185,20 +298,20 @@ impl App {
     fn dispatch(&mut self) {
         for action in self.core.take_actions() {
             match action {
-                Action::Go(page) => self.page = page,
+                Action::ShowHosts => self.show_panel(SidePanel::Hosts),
                 Action::Connect { alias, mode } => {
                     if self.terminals.connect(&mut self.core, &alias, mode) {
-                        self.page = Page::Terminals;
+                        self.main = MainView::Terminals;
                     }
                 }
                 Action::RunInTab { title, command } => {
                     if self.terminals.run(&mut self.core, &title, command) {
-                        self.page = Page::Terminals;
+                        self.main = MainView::Terminals;
                     }
                 }
                 Action::NewTunnel { host, forwards } => {
                     self.tunnels.edit_new(&host, forwards);
-                    self.page = Page::Tunnels;
+                    self.show_panel(SidePanel::Tunnels);
                 }
                 Action::SyncNow => self.sync.sync_now(&mut self.core),
                 Action::Quit => {
@@ -264,6 +377,7 @@ impl App {
             self.core.store.reload_if_changed();
         }
         ctx.request_repaint_after(RELOAD_INTERVAL);
+        self.hosts.logic(&mut self.core);
         self.tunnels.logic(&mut self.core);
         self.keys.logic(&mut self.core, ctx);
         self.sync.logic(&mut self.core);
@@ -289,23 +403,49 @@ impl App {
 
     /// Draws the window.
     pub fn draw(&mut self, ui: &mut Ui) {
-        Panel::left("navigation")
+        let rail = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::same(5));
+        Panel::left("rail")
             .resizable(false)
-            .exact_size(170.0)
-            .show(ui, |ui| self.navigation(ui));
+            .exact_size(RAIL_WIDTH)
+            .frame(rail)
+            .show(ui, |ui| self.rail(ui));
+        let shown = self.side_panel();
+        if let Some(panel) = shown {
+            // Without the sliding animation: it would send a new window size
+            // to the programs in the terminals with every frame.
+            Panel::left("side_panel")
+                .resizable(true)
+                .default_size(300.0)
+                .size_range(230.0..=460.0)
+                .show(ui, |ui| match panel {
+                    SidePanel::Hosts => self.hosts.panel_ui(&mut self.core, ui),
+                    SidePanel::Tunnels => self.tunnels.panel_ui(&mut self.core, ui),
+                });
+        } else {
+            // Keeps the ids of what follows, with their state.
+            ui.skip_ahead_auto_ids(1);
+        }
         CentralPanel::default().show(ui, |ui| {
             self.banners(ui);
+            if self.main != MainView::Terminals {
+                if theme::quiet(ui, "Zurück zu den Terminals").clicked() {
+                    self.main = MainView::Terminals;
+                }
+                ui.add_space(6.0);
+            }
             let core = &mut self.core;
-            match self.page {
-                Page::Hosts => self.hosts.ui(core, ui),
-                Page::Terminals => self.terminals.ui(core, ui),
-                Page::Tunnels => self.tunnels.ui(core, ui),
-                Page::Keys => self.keys.ui(core, ui),
-                Page::Sync => self.sync.ui(core, ui),
-                Page::Settings => self.settings.ui(core, ui),
+            match self.main {
+                MainView::Terminals => {
+                    self.terminals.ui(core, ui, shown == Some(SidePanel::Hosts));
+                }
+                MainView::Keys => self.keys.ui(core, ui),
+                MainView::Sync => self.sync.ui(core, ui),
+                MainView::Settings => self.settings.ui(core, ui),
             }
         });
         let ctx = ui.ctx().clone();
+        self.hosts.dialogs(&mut self.core, &ctx);
+        self.tunnels.dialogs(&mut self.core, &ctx);
         self.askpass.ui(&mut self.core, &ctx);
         self.quit_dialog(&ctx);
         self.toasts(&ctx);
@@ -329,7 +469,7 @@ impl App {
 
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
-        let focused = self.page == Page::Terminals && self.terminals.has_focus();
+        let focused = self.main == MainView::Terminals && self.terminals.has_focus();
         sc_term::clipboard_hook(raw_input, focused, ctx);
     }
 

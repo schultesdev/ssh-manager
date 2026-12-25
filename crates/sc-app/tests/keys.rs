@@ -53,8 +53,7 @@ fn page(root: &Path) -> Harness<'static, App> {
 
 fn open_page(root: &Path) -> Harness<'static, App> {
     let mut harness = harness(root);
-    harness.get_by_label("Schlüssel").click();
-    harness.run_steps(3);
+    common::open_page(&mut harness, "Schlüssel");
     harness
 }
 
@@ -432,7 +431,7 @@ fn the_agent_state_is_shown_and_keys_can_be_loaded() {
         tools.path(),
         &format!("echo \"256 {fingerprint} anna@arbeit (ED25519)\""),
     );
-    harness.get_by_label("Schlüssel").click();
+    common::open_page(&mut harness, "Schlüssel");
     settle(&mut harness, |h| {
         h.query_by_label("Aus Agent entfernen").is_some()
     });
@@ -460,7 +459,7 @@ fn no_agent_is_explained_as_normal() {
     let mut harness = harness(dir.path());
     // `ssh-add -l` answering 1 means: running, but empty.
     fake_ssh::install(&mut harness, tools.path(), "exit 1");
-    harness.get_by_label("Schlüssel").click();
+    common::open_page(&mut harness, "Schlüssel");
     settle(&mut harness, |h| {
         h.query_by_label_contains("Der Agent hält noch keinen Schlüssel")
             .is_some()
@@ -512,7 +511,7 @@ fn a_missing_agent_is_explained() {
     make_key(dir.path(), "id_ed25519", "anna@laptop", None);
     let mut harness = harness(dir.path());
     fake_ssh::install(&mut harness, tools.path(), "exit 2");
-    harness.get_by_label("Schlüssel").click();
+    common::open_page(&mut harness, "Schlüssel");
     settle(&mut harness, |h| {
         h.query_by_label_contains("Ohne Agent fragt SSH bei jeder Verbindung")
             .is_some()

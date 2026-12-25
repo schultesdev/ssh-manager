@@ -1,4 +1,4 @@
-//! The right side: header, form, raw text and the save bar.
+//! The editor dialog: header, form, raw text and the save bar.
 
 use egui::containers::menu::MenuButton;
 use egui::{
@@ -14,13 +14,21 @@ use super::model::{
 };
 use super::{Cmd, Dialog, Editor, HostsView, Tab, Target, check_raw, relative, taken};
 use crate::core::Core;
+use crate::gui::askpass::escaped;
 use crate::gui::theme;
+
+/// Width of the dialog, if the window is large enough.
+const WIDTH: f32 = 760.0;
+/// Space between the dialog and the edges of the window, both sides together.
+const MARGIN: f32 = 40.0;
+/// Height of the save bar and the line above it.
+const BAR_HEIGHT: f32 = 52.0;
 
 /// Width of the label column of the form.
 const LABEL_WIDTH: f32 = 118.0;
 
 /// The launch modes with their names in the menus.
-const MODES: [(LaunchMode, &str); 3] = [
+pub(super) const MODES: [(LaunchMode, &str); 3] = [
     (LaunchMode::Direct, "Direkt"),
     (LaunchMode::LocalShell, "Lokale Shell"),
     (LaunchMode::ExternalTerminal, "Externes Terminal"),
@@ -30,19 +38,10 @@ const MODES: [(LaunchMode, &str); 3] = [
 type Inherited = Vec<(String, String)>;
 
 impl HostsView {
-    /// Draws the editor pane.
-    pub(super) fn detail_ui(&mut self, core: &mut Core, ui: &mut Ui, cmds: &mut Vec<Cmd>) {
-        let busy = self.ssh_g.is_some();
+    /// Draws the editor, if one is open.
+    pub(super) fn editor_ui(&mut self, core: &mut Core, ctx: &egui::Context, cmds: &mut Vec<Cmd>) {
         let free = matches!(self.dialog, Dialog::None);
         let Some(editor) = self.editor.as_mut() else {
-            let palette = theme::palette();
-            ui.add_space(80.0);
-            ui.vertical_centered(|ui| {
-                ui.label(
-                    RichText::new("Wähle links eine Verbindung oder lege eine neue an.")
-                        .color(palette.text_dim),
-                );
-            });
             return;
         };
         let taken = taken(core, editor);
@@ -72,65 +71,74 @@ impl HostsView {
             issues.iter().any(|issue| issue.blocking)
         };
         let can_save = editor.dirty() && !has_errors && !editor.read_only;
-        let is_new = editor.target == Target::New;
-        let dirty = editor.dirty();
-        egui::Panel::bottom("hosts_actions").show(ui, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                let save = ui.add_enabled_ui(can_save, |ui| theme::primary(ui, "Speichern"));
-                if save.inner.clicked() {
-                    cmds.push(Cmd::Save);
-                }
-                if is_new {
-                    if theme::quiet(ui, "Verwerfen").clicked() {
-                        cmds.push(Cmd::CloseNew);
-                    }
-                } else if ui
-                    .add_enabled_ui(dirty, |ui| theme::quiet(ui, "Zurücksetzen"))
-                    .inner
-                    .clicked()
-                {
-                    cmds.push(Cmd::Reset);
-                }
-                let palette = theme::palette();
-                if has_errors {
-                    ui.label(RichText::new("Bitte die Eingaben prüfen.").color(palette.error));
-                } else if dirty {
-                    ui.label(RichText::new("Nicht gespeichert").color(palette.text_dim));
-                }
-            });
-            ui.add_space(6.0);
+        let cache = self.cache.as_ref();
+        let window = ctx.content_rect().size();
+        let modal = theme::modal(ctx, "hosts_editor").show(ctx, |ui| {
+            let frame = 2.0 * 18.0;
+            ui.set_width(WIDTH.min(window.x - MARGIN - frame));
+            let top = ui.next_widget_position().y;
+            header(ui, core, editor, cache, cmds);
+            ui.add_space(8.0);
+            banners(ui, core, editor, raw_problem.as_deref(), cmds);
+            if matches!(editor.target, Target::Host(_)) {
+                tabs(ui, editor, cmds);
+                ui.add_space(4.0);
+            }
+            let used = ui.next_widget_position().y - top;
+            let height = (window.y - MARGIN - frame - used - BAR_HEIGHT).max(120.0);
+            ScrollArea::vertical()
+                .max_height(height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add_enabled_ui(!editor.read_only, |ui| {
+                        if editor.tab == Tab::Raw {
+                            raw_body(ui, editor);
+                        } else {
+                            form_body(ui, core, editor, &issues);
+                        }
+                        if editor.form.is_some() {
+                            ui.add_space(10.0);
+                            meta_card(ui, editor);
+                        }
+                    });
+                });
+            theme::divider(ui);
+            save_bar(ui, editor, can_save, has_errors, cmds);
         });
-        if can_save && free && ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::S)) {
+        let save_key = |input: &mut egui::InputState| input.consume_key(Modifiers::COMMAND, Key::S);
+        if can_save && free && modal.is_top_modal && ctx.input_mut(save_key) {
             cmds.push(Cmd::Save);
         }
-        let cache = self.cache.as_ref();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            theme::content_column(ui, |ui| {
-                ui.add_space(6.0);
-                header(ui, core, editor, cache, busy, cmds);
-                ui.add_space(8.0);
-                banners(ui, core, editor, raw_problem.as_deref(), cmds);
-                if matches!(editor.target, Target::Host(_)) {
-                    tabs(ui, editor, cmds);
-                    ui.add_space(8.0);
-                }
-                let read_only = editor.read_only;
-                ui.add_enabled_ui(!read_only, |ui| {
-                    if editor.tab == Tab::Raw {
-                        raw_body(ui, editor);
-                    } else {
-                        form_body(ui, core, editor, &issues);
-                    }
-                    if editor.form.is_some() {
-                        ui.add_space(10.0);
-                        meta_card(ui, editor);
-                    }
-                });
-                ui.add_space(16.0);
-            });
-        });
+        if escaped(&modal) {
+            cmds.push(Cmd::Close);
+        }
     }
+}
+
+/// The buttons below the form.
+fn save_bar(ui: &mut Ui, editor: &Editor, can_save: bool, has_errors: bool, cmds: &mut Vec<Cmd>) {
+    let palette = theme::palette();
+    let dirty = editor.dirty();
+    ui.horizontal(|ui| {
+        let save = ui.add_enabled_ui(can_save, |ui| theme::primary(ui, "Speichern"));
+        if save.inner.clicked() {
+            cmds.push(Cmd::Save);
+        }
+        if editor.target != Target::New {
+            let reset = ui.add_enabled_ui(dirty, |ui| theme::quiet(ui, "Zurücksetzen"));
+            if reset.inner.clicked() {
+                cmds.push(Cmd::Reset);
+            }
+        }
+        if theme::quiet(ui, "Schließen").clicked() {
+            cmds.push(Cmd::Close);
+        }
+        if has_errors {
+            ui.label(RichText::new("Bitte die Eingaben prüfen.").color(palette.error));
+        } else if dirty {
+            ui.label(RichText::new("Nicht gespeichert").color(palette.text_dim));
+        }
+    });
 }
 
 fn header(
@@ -138,7 +146,6 @@ fn header(
     core: &Core,
     editor: &Editor,
     cache: Option<&super::Cache>,
-    busy: bool,
     cmds: &mut Vec<Cmd>,
 ) {
     let palette = theme::palette();
@@ -181,61 +188,15 @@ fn header(
     if !subtitle.is_empty() {
         ui.label(RichText::new(subtitle).color(palette.text_dim));
     }
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui| match &editor.target {
-        Target::Host(alias) => {
-            if theme::primary(ui, "Verbinden").clicked() {
-                cmds.push(Cmd::Connect(None));
-            }
-            let default = core.store.meta.launch_mode(alias);
-            MenuButton::from_button(
-                Button::new("Startart")
-                    .fill(egui::Color32::TRANSPARENT)
-                    .stroke(egui::Stroke::new(1.0, palette.card_stroke)),
-            )
-            .ui(ui, |ui| {
-                ui.label(RichText::new("Nur dieser Start").color(palette.text_dim));
-                for (mode, name) in MODES {
-                    if ui.add(Button::selectable(mode == default, name)).clicked() {
-                        cmds.push(Cmd::Connect(Some(mode)));
-                    }
-                }
-            });
-            if theme::quiet(ui, "Tunnel anlegen").clicked() {
-                cmds.push(Cmd::NewTunnel);
-            }
-            if theme::quiet(ui, "Duplizieren").clicked() {
-                cmds.push(Cmd::Duplicate);
-            }
-            let delete = ui.add_enabled_ui(!editor.read_only, |ui| theme::danger(ui, "Löschen"));
-            if delete.inner.clicked() {
-                cmds.push(Cmd::Delete);
-            }
-        }
-        Target::Rule(rule) => {
-            if !rule.key.is_empty() {
-                let delete =
-                    ui.add_enabled_ui(!editor.read_only, |ui| theme::danger(ui, "Löschen"));
-                if delete.inner.clicked() {
-                    cmds.push(Cmd::Delete);
-                }
-            }
-        }
-        Target::New => {}
-    });
-    if matches!(editor.target, Target::Host(_)) {
-        let label = if busy {
-            "ssh -G läuft …"
-        } else {
-            "Effektive Einstellungen (ssh -G)"
-        };
-        ui.add_space(2.0);
-        if ui
-            .add_enabled_ui(!busy, |ui| theme::quiet(ui, label))
-            .inner
-            .clicked()
-        {
-            cmds.push(Cmd::SshG);
+    // Hosts are deleted from the menu of their row; rules have none. The
+    // global section (no key) always exists.
+    if let Target::Rule(rule) = &editor.target
+        && !rule.key.is_empty()
+    {
+        ui.add_space(6.0);
+        let delete = ui.add_enabled_ui(!editor.read_only, |ui| theme::danger(ui, "Löschen"));
+        if delete.inner.clicked() {
+            cmds.push(Cmd::Delete(editor.target.clone()));
         }
     }
 }

@@ -1,6 +1,6 @@
-//! Terminal tabs and the three launch modes.
+//! Terminal tabs, the main area of the window, and the three launch modes.
 //!
-//! The terminals of hidden tabs and of other pages keep running; only the
+//! The terminals of hidden tabs keep running, also behind other pages; only the
 //! visible one is drawn. Dropping a [`Terminal`] does not block (see its docs).
 
 mod spec;
@@ -14,7 +14,7 @@ use sc_sshdir::meta::LaunchMode;
 use sc_term::{CommandSpec, Status, TermOptions, Terminal};
 
 use super::theme;
-use crate::core::{Action, Core, Page};
+use crate::core::{Action, Core};
 use crate::messages::Message;
 
 pub use spec::FONT_SIZES;
@@ -64,7 +64,7 @@ struct StripEvents {
     local_shell: bool,
 }
 
-/// The page "Terminals".
+/// The terminal tabs.
 #[derive(Default)]
 pub struct TerminalsView {
     tabs: Vec<Tab>,
@@ -127,6 +127,11 @@ impl TerminalsView {
     /// a dialog is open.
     pub fn has_focus(&self) -> bool {
         self.focused
+    }
+
+    /// Gives the active terminal the keyboard focus in the next frame.
+    pub fn focus(&mut self) {
+        self.focus_pending = true;
     }
 
     /// Number of tabs whose program is still running.
@@ -264,8 +269,9 @@ impl TerminalsView {
         }
     }
 
-    /// Draws the page.
-    pub fn ui(&mut self, core: &mut Core, ui: &mut Ui) {
+    /// Draws the tabs. `hosts_shown` tells whether the list of connections is
+    /// visible beside them.
+    pub fn ui(&mut self, core: &mut Core, ui: &mut Ui, hosts_shown: bool) {
         let ctx = ui.ctx().clone();
         let pass = ctx.cumulative_pass_nr();
         if pass > self.last_pass + 1 {
@@ -274,9 +280,11 @@ impl TerminalsView {
         }
         self.last_pass = pass;
         let interactive = ctx.memory(|memory| memory.allows_interaction(ui.layer_id()));
-        if !interactive && self.focused {
-            if let Some(id) = ctx.memory(|memory| memory.focused()) {
-                ctx.memory_mut(|memory| memory.surrender_focus(id));
+        if !interactive {
+            // Only the focus of the terminal itself: the field of the dialog
+            // (a password for ssh, say) may have it already.
+            if let Some(tab) = self.tabs.get_mut(self.active) {
+                tab.term.surrender_focus(&ctx);
             }
             self.focused = false;
             self.focus_pending = true;
@@ -297,7 +305,7 @@ impl TerminalsView {
 
         if self.tabs.is_empty() {
             self.focused = false;
-            self.empty_state(core, ui);
+            self.empty_state(core, ui, hosts_shown);
         } else {
             self.active = self.active.min(self.tabs.len() - 1);
             self.exit_bar(core, ui);
@@ -350,18 +358,24 @@ impl TerminalsView {
         events
     }
 
-    fn empty_state(&mut self, core: &mut Core, ui: &mut Ui) {
+    fn empty_state(&mut self, core: &mut Core, ui: &mut Ui, hosts_shown: bool) {
         let palette = theme::palette();
-        let hint = "Öffne im Tab „Verbindungen“ einen Host oder starte eine lokale Shell.";
+        let hint = if core.store.tree.hosts().is_empty() {
+            "Lege eine Verbindung an oder starte eine lokale Shell."
+        } else if hosts_shown {
+            "Doppelklicke links eine Verbindung oder starte eine lokale Shell."
+        } else {
+            "Öffne eine Verbindung oder starte eine lokale Shell."
+        };
         let clicked = theme::empty_state(
             ui,
             "Kein Terminal geöffnet",
             palette.text,
             hint,
-            Some("Zu den Verbindungen"),
+            (!hosts_shown).then_some("Verbindungen anzeigen"),
         );
         if clicked {
-            core.act(Action::Go(Page::Hosts));
+            core.act(Action::ShowHosts);
         }
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);

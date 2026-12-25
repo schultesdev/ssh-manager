@@ -451,6 +451,7 @@ mod tests {
     use sc_ssh::askpass::{AskpassServer, client_request};
 
     use super::*;
+    use crate::gui::terminals::TerminalsView;
     use crate::paths::AppPaths;
 
     #[test]
@@ -506,6 +507,8 @@ mod tests {
         dialogs: AskpassDialogs,
         _runtime: tokio::runtime::Runtime,
         arrived: bool,
+        /// Drawn below the dialogs once it has a tab.
+        terminals: TerminalsView,
     }
 
     fn rig() -> Rig {
@@ -522,12 +525,16 @@ mod tests {
             dialogs: AskpassDialogs::new(Some(requests)),
             _runtime: runtime,
             arrived: false,
+            terminals: TerminalsView::default(),
         };
         let harness = Harness::builder().with_size([700.0, 460.0]).build_ui_state(
             |ui, state: &mut State| {
                 let ctx = ui.ctx().clone();
                 state.core.ctx = ctx.clone();
                 state.arrived |= state.dialogs.logic(&mut state.core);
+                if state.terminals.open_count() > 0 {
+                    state.terminals.ui(&mut state.core, ui, true);
+                }
                 state.dialogs.ui(&mut state.core, &ctx);
                 ui.label("Seite darunter");
             },
@@ -635,6 +642,31 @@ mod tests {
         assert_eq!(answer(&rx).as_deref(), Some("hunter2"));
         assert!(rig.harness.state().dialogs.input.is_empty());
         assert!(!shows(&rig, "Eingabe erforderlich"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_prompt_over_a_focused_terminal_gets_the_keyboard() {
+        let mut rig = rig();
+        let state = rig.harness.state_mut();
+        let command = sc_term::CommandSpec {
+            program: "sleep".into(),
+            args: vec!["60".into()],
+            ..sc_term::CommandSpec::default()
+        };
+        assert!(state.terminals.run(&mut state.core, "db", command));
+        rig.harness.run_steps(4);
+        assert!(rig.harness.state().terminals.has_focus());
+        let rx = rig.ask(AskSource::Tunnel("t".into()), "Passphrase: ", None);
+        rig.wait(|h| h.query_by_label("Eingabe erforderlich").is_some());
+        assert!(!rig.harness.state().terminals.has_focus());
+        // Typed without a click into the field.
+        rig.harness.event(egui::Event::Text("geheim".into()));
+        rig.harness.run_steps(2);
+        rig.harness.key_press(Key::Enter);
+        rig.harness.run_steps(4);
+        assert_eq!(answer(&rx).as_deref(), Some("geheim"));
+        assert!(rig.harness.state().terminals.has_focus(), "and back");
     }
 
     #[test]
