@@ -9,10 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{harness, read_ssh, shot, write_ssh};
+use common::{click_button, harness, open_panel, read_ssh, shot, write_ssh};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use sc_app::gui::App;
+use sc_app::gui::{App, SidePanel};
 use sc_ssh::SshContext;
 use sc_ssh::askpass::AskpassServer;
 
@@ -157,7 +157,14 @@ fn fill(harness: &mut Harness<'static, App>, index: usize, text: &str) {
 }
 
 fn open_tunnels(harness: &mut Harness<'static, App>) {
-    harness.get_by_label("Tunnel").click();
+    open_panel(harness, SidePanel::Tunnels);
+    harness.run_steps(SETTLE);
+}
+
+/// Chooses an entry of the menu of a profile.
+fn tunnel_menu(harness: &mut Harness<'static, App>, name: &str, entry: &str) {
+    click_button(harness, &format!("Weitere Aktionen: {name}"));
+    click_button(harness, entry);
     harness.run_steps(SETTLE);
 }
 
@@ -201,6 +208,15 @@ fn a_refused_login_is_explained() {
     assert!(has_part(&harness, "Die Anmeldung ist fehlgeschlagen"));
     assert!(has_part(&harness, "Permission denied (publickey)"));
     shot(&mut harness, "tunnels-failed");
+    // Also visible while another list is shown.
+    assert_eq!(harness.state().tunnels_view().failed_count(), 1);
+    open_panel(&mut harness, SidePanel::Hosts);
+    shot(&mut harness, "tunnels-failed-rail");
+    let icon = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Tunnel");
+    assert_eq!(
+        icon.accesskit_node().description().as_deref(),
+        Some("1 fehlgeschlagen")
+    );
 }
 
 #[test]
@@ -304,8 +320,7 @@ fn a_changed_profile_offers_a_restart_and_a_deleted_one_stops() {
         !has(h, "Neu starten") && has(h, "Stoppen")
     });
 
-    harness.get_by_label("Löschen").click();
-    harness.run_steps(SETTLE);
+    tunnel_menu(&mut harness, "Datenbank", "Löschen");
     shot(&mut harness, "tunnels-delete");
     harness.get_all_by_label("Löschen").last().unwrap().click();
     wait(&mut harness, "the card to go", |h| !has(h, "Datenbank"));
@@ -398,8 +413,7 @@ fn a_reachable_bind_needs_a_confirmation_when_saving() {
     );
     let mut harness = rig(dir.path());
     open_tunnels(&mut harness);
-    harness.get_by_label("Bearbeiten").click();
-    harness.run_steps(SETTLE);
+    tunnel_menu(&mut harness, "Offen", "Bearbeiten");
     harness.get_by_label("Speichern").click();
     harness.run_steps(SETTLE);
     assert!(has(&harness, "Für andere Rechner erreichbar"));
@@ -441,8 +455,7 @@ fn forwards_of_the_host_config_can_be_taken_over() {
     let mut harness = rig(dir.path());
     open_tunnels(&mut harness);
     assert!(has_part(&harness, "öffnet zusätzlich 2 Weiterleitungen"));
-    harness.get_by_label("Bearbeiten").click();
-    harness.run_steps(SETTLE);
+    tunnel_menu(&mut harness, "Mit Config", "Bearbeiten");
     assert!(has_part(&harness, "enthält selbst 2 Weiterleitungen"));
     shot(&mut harness, "tunnels-editor-config");
     harness.get_by_label("In das Profil übernehmen").click();

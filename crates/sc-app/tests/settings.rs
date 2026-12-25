@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{harness, read_ssh, shot, write_ssh};
+use common::{harness, open_page, read_ssh, shot, write_ssh};
 use egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -20,8 +20,8 @@ fn click(harness: &mut Harness<'static, App>, label: &str) {
 /// Opens the page in a window tall enough to show all of it.
 fn open_settings(harness: &mut Harness<'static, App>) {
     harness.set_size(egui::vec2(1100.0, 1500.0));
-    harness.get_by_label("Einstellungen").click();
-    harness.run_steps(3);
+    harness.run_steps(2);
+    open_page(harness, "Einstellungen");
 }
 
 #[test]

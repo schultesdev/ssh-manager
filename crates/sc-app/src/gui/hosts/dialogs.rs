@@ -1,8 +1,8 @@
-//! The dialogs on top of the page: preview, discard, `Match exec`, output.
+//! The dialogs on top of everything: preview, discard, `Match exec`, output.
 
 use egui::{RichText, ScrollArea, Ui};
 
-use super::{Cmd, Dialog, HostsView, Pending, RawEdit, Then};
+use super::{Dialog, HostsView, Pending, RawEdit, Then};
 use crate::core::Core;
 use crate::gui::theme;
 
@@ -15,12 +15,7 @@ enum Outcome {
 
 impl HostsView {
     /// Draws the open dialog, if any, and acts on the answer.
-    pub(super) fn dialogs_ui(
-        &mut self,
-        core: &mut Core,
-        ctx: &egui::Context,
-        _cmds: &mut Vec<Cmd>,
-    ) {
+    pub(super) fn dialogs_ui(&mut self, core: &mut Core, ctx: &egui::Context) {
         let outcome = match &self.dialog {
             Dialog::None => return,
             Dialog::Review(pending) => review(ctx, pending),
@@ -47,7 +42,7 @@ impl HostsView {
             (Outcome::Open, dialog) => self.dialog = dialog,
             (Outcome::Cancel, _) => {}
             (Outcome::Confirm, Dialog::Review(pending)) => self.commit(core, pending),
-            (Outcome::Confirm, Dialog::Discard(Then::Open(open))) => self.open(core, open),
+            (Outcome::Confirm, Dialog::Discard(Then::Close)) => self.editor = None,
             (Outcome::Confirm, Dialog::Discard(Then::Tab(tab))) => {
                 if let Some(editor) = &mut self.editor {
                     editor.raw = RawEdit::of(editor.raw.base.clone());

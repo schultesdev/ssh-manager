@@ -300,6 +300,21 @@ pub fn pill(ui: &mut Ui, color: Color32, label: impl Into<String>) {
     painter.galley(text_pos, galley, color);
 }
 
+/// A tag: a short text on a tinted box ("Autostart"). Its size is known before
+/// it is placed, so in a wrapped row it moves to the next line as a whole.
+pub fn tag(ui: &mut Ui, color: Color32, label: &str) {
+    let font = egui::FontId::proportional(12.0);
+    let galley = ui.painter().layout_no_wrap(label.into(), font, color);
+    let size = Vec2::new(galley.size().x + 16.0, (galley.size().y + 6.0).max(24.0));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::accesskit::Role::Label, ui.is_enabled(), label)
+    });
+    let painter = ui.painter();
+    painter.rect_filled(rect, palette().corner(8), tint(color, 48));
+    painter.galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
 /// A count badge (conflicts, errors) drawn next to labels.
 pub fn badge(ui: &mut Ui, count: u64, color: Color32) {
     chip(tint(color, 48)).show(ui, |ui| {

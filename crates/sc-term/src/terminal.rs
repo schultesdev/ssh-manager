@@ -288,6 +288,12 @@ impl Terminal {
         self.want_focus = true;
     }
 
+    /// Gives up the keyboard focus. Another widget that has the focus keeps it.
+    pub fn surrender_focus(&mut self, ctx: &egui::Context) {
+        self.want_focus = false;
+        ctx.memory_mut(|memory| memory.surrender_focus(self.id));
+    }
+
     /// Window title set by the child, if any.
     pub fn title(&self) -> Option<String> {
         lock(&self.shared.meta).title.clone()
@@ -531,6 +537,9 @@ impl Terminal {
                     modifiers,
                     ..
                 } if hovered && rect.contains(*pos) => {
+                    // Before the mouse report: also a click for vim or tmux
+                    // means that the user wants to type here.
+                    response.request_focus();
                     let (col, row, side) =
                         mouse::locate(rect.min, cell, *pos, self.grid.0, self.grid.1);
                     let shift_free = mode.intersects(TermMode::MOUSE_MODE) && !modifiers.shift;

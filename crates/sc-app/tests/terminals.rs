@@ -9,12 +9,16 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{harness, shot, write_ssh};
+use common::{
+    click_button, close_panel, edit_host, harness, harness_with_step, mark_host, open_page,
+    quick_clicks, shot, write_ssh,
+};
+use egui::accesskit::Role;
 use egui::{Event, Key, Modifiers, PointerButton, RawInput};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use sc_app::core::Action;
-use sc_app::gui::App;
+use sc_app::gui::{App, SidePanel};
 use sc_ssh::SshContext;
 use sc_ssh::askpass::AskpassServer;
 use sc_ssh::launch::ExternalTerminal;
@@ -116,23 +120,27 @@ fn terminal_has_focus(harness: &mut Harness<'static, App>) -> bool {
     matches!(input.events.first(), Some(Event::Key { .. }))
 }
 
-fn go_to_terminals(harness: &mut Harness<'static, App>) {
-    harness.get_by_label("Terminals").click();
-    harness.run_steps(2);
+/// Number of terminal tabs with this title; the list has rows with the same
+/// names.
+fn tabs(harness: &Harness<'static, App>, title: &str) -> usize {
+    harness
+        .query_all_by_role_and_label(Role::Tab, title)
+        .count()
 }
 
 #[test]
 fn empty_page_points_to_the_connections() {
     let dir = tempfile::tempdir().unwrap();
     let mut harness = harness(dir.path());
-    go_to_terminals(&mut harness);
+    harness.run_steps(3);
     harness.get_by_label("Kein Terminal geöffnet");
     harness.get_by_label("Lokale Shell starten");
     assert!(!terminal_has_focus(&mut harness));
+    assert!(harness.query_by_label("Verbindungen anzeigen").is_none());
+    close_panel(&mut harness);
     shot(&mut harness, "terminals-empty");
-    harness.get_by_label("Zu den Verbindungen").click();
-    harness.run_steps(3);
-    assert!(harness.query_by_label("Kein Terminal geöffnet").is_none());
+    click_button(&mut harness, "Verbindungen anzeigen");
+    assert_eq!(harness.state().side_panel(), Some(SidePanel::Hosts));
 }
 
 #[test]
@@ -145,7 +153,6 @@ fn without_ssh_the_reason_is_shown() {
         !harness.state().core.toasts.is_empty(),
         "the missing helper is reported"
     );
-    go_to_terminals(&mut harness);
     harness.get_by_label("Kein Terminal geöffnet");
 }
 
@@ -159,15 +166,14 @@ fn direct_mode_opens_a_focused_tab_with_the_config_file() {
     wait(&mut harness, "ssh to start", |_| !calls(&log).is_empty());
     let config = dir.path().join(".ssh/config");
     assert_eq!(calls(&log), [format!("-F {} -- web", config.display())]);
-    harness.get_by_label("web");
+    assert_eq!(tabs(&harness, "web"), 1);
     assert!(terminal_has_focus(&mut harness));
     shot(&mut harness, "terminals-direct");
-    // Another page: the session keeps running, the focus is not claimed.
-    harness.get_by_label("Tunnel").click();
-    harness.run_steps(2);
+    // Another page: the session keeps running, the focus is not claimed, so
+    // Ctrl+C copies from the fields there.
+    open_page(&mut harness, "Einstellungen");
     assert!(!terminal_has_focus(&mut harness));
-    go_to_terminals(&mut harness);
-    harness.run_steps(2);
+    click_button(&mut harness, "Zurück zu den Terminals");
     assert!(
         terminal_has_focus(&mut harness),
         "focus returns with the page"
@@ -191,7 +197,7 @@ fn closing_a_running_tab_asks_first_and_takes_the_focus_away() {
     shot(&mut harness, "terminals-close-dialog");
     harness.get_by_label("Abbrechen").click();
     harness.run_steps(3);
-    harness.get_by_label("web");
+    assert_eq!(tabs(&harness, "web"), 1);
     assert!(terminal_has_focus(&mut harness), "focus is back");
     harness.get_by_label("Tab schließen: web").click();
     harness.run_steps(3);
@@ -239,7 +245,7 @@ fn middle_click_closes_an_ended_tab() {
         h.query_by_label("Neu verbinden").is_some()
     });
     harness
-        .get_by_label("web")
+        .get_by_role_and_label(Role::Tab, "web")
         .click_button(PointerButton::Middle);
     harness.run_steps(3);
     harness.get_by_label("Kein Terminal geöffnet");
@@ -261,7 +267,7 @@ fn shortcuts_open_switch_and_close_tabs() {
         calls(&log).iter().all(|call| call.contains("-F ")),
         "same start as the first tab"
     );
-    assert_eq!(harness.get_all_by_label("web").count(), 2);
+    assert_eq!(tabs(&harness, "web"), 2);
     shot(&mut harness, "terminals-two-tabs");
     harness.key_press_modifiers(CTRL, Key::PageUp);
     harness.run_steps(3);
@@ -270,7 +276,7 @@ fn shortcuts_open_switch_and_close_tabs() {
     harness.run_steps(3);
     harness.get_by_label("Sitzung beenden").click();
     harness.run_steps(3);
-    assert_eq!(harness.get_all_by_label("web").count(), 1);
+    assert_eq!(tabs(&harness, "web"), 1);
 }
 
 #[test]
@@ -302,7 +308,7 @@ fn plus_menu_lists_the_hosts() {
     write_ssh(dir.path(), "config", CONFIG);
     let mut harness = harness(dir.path());
     let log = staying(&mut harness, dir.path());
-    go_to_terminals(&mut harness);
+    close_panel(&mut harness);
     harness.get_by_label("+").click();
     harness.run_steps(3);
     harness.get_by_label("Lokale Shell");
@@ -339,6 +345,151 @@ fn external_terminal_runs_detached_and_opens_no_tab() {
     assert_eq!(line.trim(), format!("{} -- web", ssh.display()));
     harness.get_by_label_contains("externen Terminal geöffnet");
     shot(&mut harness, "terminals-external");
-    go_to_terminals(&mut harness);
     harness.get_by_label("Kein Terminal geöffnet");
+}
+
+#[test]
+fn a_double_click_on_a_host_opens_one_focused_session() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    let mut harness = harness_with_step(dir.path(), 0.03);
+    let log = staying(&mut harness, dir.path());
+    harness.run_steps(3);
+    let row = harness.get_by_role_and_label(Role::Button, "db").rect();
+    quick_clicks(&mut harness, row.center(), 2);
+    assert_eq!(tabs(&harness, "db"), 1);
+    assert!(terminal_has_focus(&mut harness));
+    wait(&mut harness, "ssh to start", |_| calls(&log).len() == 1);
+    shot(&mut harness, "terminals-beside-list");
+    // Impatient clicks on the button of the row start one session, too.
+    mark_host(&mut harness, "web");
+    // Not part of the double click.
+    harness.run_steps(20);
+    let button = harness
+        .get_by_role_and_label(Role::Button, "Verbinden: web")
+        .rect();
+    quick_clicks(&mut harness, button.center(), 4);
+    assert_eq!(tabs(&harness, "web"), 1);
+}
+
+#[test]
+fn a_double_click_at_the_right_edge_never_connects_and_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    // (distance from the right edge, sessions, whether the editor opens)
+    for (from_right, sessions, editor) in [(3.0, 1, false), (45.0, 0, true), (71.0, 1, false)] {
+        let mut harness = harness_with_step(dir.path(), 0.03);
+        staying(&mut harness, dir.path());
+        harness.run_steps(3);
+        // The row is not marked and the pointer comes from elsewhere.
+        let row = harness.get_by_role_and_label(Role::Button, "db").rect();
+        let pos = row.right_center() - egui::vec2(from_right, 0.0);
+        quick_clicks(&mut harness, pos, 2);
+        assert_eq!(tabs(&harness, "db"), sessions, "at {from_right}");
+        assert_eq!(
+            harness.query_by_label("HostName").is_some(),
+            editor,
+            "at {from_right}"
+        );
+    }
+}
+
+#[test]
+fn the_row_works_with_the_keyboard_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    let mut harness = harness(dir.path());
+    staying(&mut harness, dir.path());
+    harness.run_steps(3);
+    let press = |harness: &mut Harness<'static, App>, key| {
+        harness.key_press(key);
+        harness.run_steps(4);
+    };
+    harness.get_by_role_and_label(Role::Button, "db").focus();
+    harness.run_steps(2);
+    for name in ["Verbinden: db", "Bearbeiten: db", "Weitere Aktionen: db"] {
+        press(&mut harness, Key::Tab);
+        assert!(harness.get_by_label(name).is_focused(), "{name}");
+    }
+    press(&mut harness, Key::Enter);
+    harness.get_by_label("Duplizieren").focus();
+    harness.run_steps(2);
+    press(&mut harness, Key::Enter);
+    assert!(
+        harness.query_by_label("Tunnel anlegen").is_none(),
+        "the menu closes"
+    );
+    assert_eq!(
+        harness.get_by_label("Namen").value().as_deref(),
+        Some("db-kopie")
+    );
+}
+
+#[test]
+fn the_fields_of_a_page_get_the_clipboard_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    let mut harness = harness(dir.path());
+    staying(&mut harness, dir.path());
+    connect(&mut harness, "web", None);
+    // Without the pointer, so that the terminal has the focus to the end.
+    harness
+        .get_by_role_and_label(Role::Button, "Menü")
+        .click_accesskit();
+    harness.run_steps(3);
+    assert!(terminal_has_focus(&mut harness));
+    harness.get_by_label("Einstellungen").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Zurück zu den Terminals").is_some());
+    assert!(!terminal_has_focus(&mut harness));
+    assert!(harness.query_by_label("Schlüssel").is_none(), "menu closed");
+}
+
+#[test]
+fn a_click_into_the_terminal_takes_the_focus_from_the_search() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    let mut harness = harness(dir.path());
+    staying(&mut harness, dir.path());
+    connect(&mut harness, "web", None);
+    assert!(terminal_has_focus(&mut harness));
+    harness.get_by_role(Role::TextInput).click();
+    harness.run_steps(3);
+    assert!(!terminal_has_focus(&mut harness));
+    harness.get_by_role(Role::TextInput).type_text("db");
+    harness.run_steps(3);
+    assert_eq!(
+        harness.get_by_role(Role::TextInput).value().as_deref(),
+        Some("db"),
+        "the search keeps the focus beside a terminal"
+    );
+    let pos = egui::pos2(800.0, 400.0);
+    harness.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    harness.run_steps(3);
+    assert!(terminal_has_focus(&mut harness));
+}
+
+#[test]
+fn closing_the_list_or_a_dialog_gives_the_focus_back() {
+    let dir = tempfile::tempdir().unwrap();
+    write_ssh(dir.path(), "config", CONFIG);
+    let mut harness = harness(dir.path());
+    staying(&mut harness, dir.path());
+    connect(&mut harness, "web", None);
+    edit_host(&mut harness, "db");
+    assert!(!terminal_has_focus(&mut harness));
+    click_button(&mut harness, "Schließen");
+    assert!(terminal_has_focus(&mut harness), "after the editor");
+    mark_host(&mut harness, "db");
+    close_panel(&mut harness);
+    assert!(terminal_has_focus(&mut harness), "after closing the list");
+    assert_eq!(tabs(&harness, "web"), 1);
 }

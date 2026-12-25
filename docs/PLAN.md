@@ -51,10 +51,11 @@ Cargo-Workspace mit Lints, CI-Befehlen und Sprachregeln des OpenCloud-Clients (C
 - `ssh -G` nur auf Knopfdruck, weil es `Match exec` ausführt.
 
 ### 2. Terminal
+- Die Terminals sind die Hauptfläche des Fensters. Links steht eine Icon-Leiste, die die Liste der Verbindungen oder der Tunnel auf- und zuklappt; Schlüssel, Sync und Einstellungen liegen in ihrem Menü. Formulare öffnen sich als Dialog, nie durch bloßes Auswählen.
 - PTY über `alacritty_terminal::tty` mit `ssh -- <alias>`; `TERM`/`COLORTERM` über `Options.env`, `drain_on_exit = true`, `PtyWrite`-Antworten zurückschreiben, OSC 52 aus. Windows: absoluter, gequoteter Pfad und `escape_args = true`.
 - Selbst zu bauen: Tasten→Escape-Sequenzen, Maus, Auswahl, Bracketed Paste, IME, Scrollback, Rendering in Läufen außerhalb des Locks.
 - `clipboard_shortcuts = false`; `raw_input_hook` erzeugt Copy/Cut/Paste nur, wenn kein Terminal den Fokus hat. egui-Kürzel für Beenden (Strg+Q) und Zoom abschalten.
-- **Startarten:** Vorgabe global, je Host in der YAML änderbar, beim einzelnen Start über das Menü am Verbinden-Knopf:
+- **Startarten:** Vorgabe global, je Host in der YAML änderbar, beim einzelnen Start über das Menü der Verbindung („Startart“):
   - *Direkt* (Standard): `ssh` läuft unmittelbar im Tab.
   - *Lokale Shell im Tab*: startet die Shell des Nutzers und darin `ssh -- <alias>`; nach dem Trennen bleibt die lokale Shell offen. POSIX-Shells/fish über `-i -c "…; exec <shell> -i"`, PowerShell über `-NoExit -Command`, cmd über `/K`.
   - *Externes Terminal*: Linux `xdg-terminal-exec`, sonst bekannte Terminals; macOS Terminal.app; Windows `wt.exe`, sonst neues Konsolenfenster. Programm oder eigene Befehlszeile einstellbar, gespeichert in der App-Config, da rechnerspezifisch. Diese Sitzungen laufen unabhängig von der App weiter und erscheinen dort nicht als Tab.

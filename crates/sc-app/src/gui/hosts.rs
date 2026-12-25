@@ -1,8 +1,11 @@
-//! Host list and editor: the page "Verbindungen".
+//! The connections: list in the side panel, editor and other dialogs.
 //!
 //! - `model`: form state, writing rows back to a block, validation.
 //! - `catalog`: list rows, groups, general rules, hints.
-//! - `list`, `detail`, `dialogs`: the three parts of the page.
+//! - `list`: the side panel. A click only marks a host; everything else is
+//!   behind the buttons and the menu of the row.
+//! - `detail`: the editor, a dialog of its own.
+//! - `dialogs`: preview, questions, output of `ssh -G`.
 //! - `ssh_g`: `ssh -G` in the background.
 //!
 //! Selecting, saving and deleting never use block indices from an earlier
@@ -51,7 +54,12 @@ enum Target {
 enum Open {
     Host(String),
     Rule(RuleRef),
-    New(Option<Box<HostForm>>),
+    New {
+        /// What to start with, for a copy.
+        form: Option<Box<HostForm>>,
+        /// Propose `config.local`.
+        local: bool,
+    },
 }
 
 /// The tabs of a host.
@@ -122,14 +130,15 @@ struct Pending {
     notes: Vec<String>,
     changes: Vec<Change>,
     meta: Vec<MetaOp>,
-    next: Option<Open>,
+    /// The host to mark afterwards.
+    select: Option<String>,
     reason: String,
 }
 
 /// What happens after the user confirmed to drop unsaved inputs.
 #[derive(Debug)]
 enum Then {
-    Open(Open),
+    Close,
     Tab(Tab),
 }
 
@@ -150,19 +159,21 @@ enum Dialog {
 /// Something the user asked for during a frame.
 #[derive(Debug)]
 enum Cmd {
+    /// Mark a host in the list.
+    Select(String),
     Open(Open),
-    Connect(Option<LaunchMode>),
-    ConnectTo(String),
-    NewTunnel,
-    Delete,
-    Duplicate,
+    /// `None` uses the launch mode from the metadata.
+    Connect(String, Option<LaunchMode>),
+    NewTunnel(String),
+    Delete(Target),
+    Duplicate(String),
+    SshG(String),
     Save,
     Reset,
-    SshG,
     Tab(Tab),
     Reload,
     KeepInputs,
-    CloseNew,
+    Close,
 }
 
 /// What the list and the editor are built from; rebuilt when `~/.ssh` changes.
@@ -175,15 +186,28 @@ struct Cache {
     notes: Vec<String>,
 }
 
-/// The page "Verbindungen".
+/// List, editor and dialogs of the connections.
 #[derive(Default)]
 pub struct HostsView {
     query: String,
+    /// The marked host, by alias.
+    selected: Option<String>,
     editor: Option<Editor>,
     cache: Option<Cache>,
     dialog: Dialog,
     /// The alias asked about and the result of `ssh -G`.
     ssh_g: Option<Task<(String, Result<String, String>)>>,
+}
+
+/// The file that defines `alias`, relative to `~/.ssh`; `None` if it lies
+/// outside, where nothing is ever written.
+fn file_of(store: &Store, alias: &str) -> Option<String> {
+    let entry = store
+        .tree
+        .hosts()
+        .into_iter()
+        .find(|entry| entry.alias == alias)?;
+    store.relative(&store.tree.files()[entry.file].path)
 }
 
 /// Hash of everything the list depends on in the config files.
@@ -262,15 +286,21 @@ fn check_raw(text: &str, global: bool) -> Result<(), String> {
 }
 
 impl HostsView {
-    /// Draws the page.
-    pub fn ui(&mut self, core: &mut Core, ui: &mut Ui) {
+    /// Follows changes of `~/.ssh` and collects results from the background;
+    /// call it before drawing, also while the list is not shown.
+    pub fn logic(&mut self, core: &mut Core) {
         self.refresh(core);
         self.poll(core);
+    }
+
+    /// Draws the list into the side panel.
+    pub fn panel_ui(&mut self, core: &mut Core, ui: &mut Ui) {
         let mut cmds = Vec::new();
-        let empty = self.cache.as_ref().is_some_and(|cache| {
-            cache.rows.is_empty() && cache.rules.is_empty() && self.query.is_empty()
-        });
-        if empty && self.editor.is_none() {
+        let empty = self
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.rows.is_empty() && cache.rules.is_empty());
+        if empty {
             let palette = super::theme::palette();
             if super::theme::empty_state(
                 ui,
@@ -279,22 +309,27 @@ impl HostsView {
                 "Lege deine erste SSH-Verbindung an.",
                 Some("Erste Verbindung anlegen"),
             ) {
-                cmds.push(Cmd::Open(Open::New(None)));
+                cmds.push(Cmd::Open(Open::New {
+                    form: None,
+                    local: false,
+                }));
             }
         } else {
-            egui::Panel::left("hosts_list")
-                .resizable(true)
-                .default_size(300.0)
-                .size_range(230.0..=460.0)
-                .show(ui, |ui| self.list_ui(core, ui, &mut cmds));
-            egui::Frame::NONE
-                .inner_margin(egui::Margin {
-                    left: 12,
-                    ..egui::Margin::ZERO
-                })
-                .show(ui, |ui| self.detail_ui(core, ui, &mut cmds));
+            self.list_ui(core, ui, &mut cmds);
         }
-        self.dialogs_ui(core, ui.ctx(), &mut cmds);
+        self.run_all(core, cmds);
+    }
+
+    /// Draws the editor and the other dialogs. They belong to no panel, so
+    /// this is called in every frame.
+    pub fn dialogs(&mut self, core: &mut Core, ctx: &egui::Context) {
+        let mut cmds = Vec::new();
+        self.editor_ui(core, ctx, &mut cmds);
+        self.dialogs_ui(core, ctx);
+        self.run_all(core, cmds);
+    }
+
+    fn run_all(&mut self, core: &mut Core, cmds: Vec<Cmd>) {
         for cmd in cmds {
             self.run(core, cmd);
         }
@@ -320,6 +355,11 @@ impl HostsView {
                 rules: catalog::rules(&store.tree, &rel),
                 notes: catalog::notes(&store.tree, store.dir().root(), store.home(), &rel),
             });
+        }
+        if let (Some(selected), Some(cache)) = (&self.selected, &self.cache)
+            && !cache.rows.iter().any(|row| &row.alias == selected)
+        {
+            self.selected = None;
         }
         self.reconcile(core);
     }
@@ -410,76 +450,52 @@ impl HostsView {
                     target,
                 })
             }
-            Open::New(template) => Some(Editor {
+            Open::New { form, local } => Some(Editor {
                 target: Target::New,
-                form: Some(template.map_or_else(HostForm::blank, |form| *form)),
+                form: Some(form.map_or_else(HostForm::blank, |form| *form)),
                 tab: Tab::Form,
                 raw: RawEdit::default(),
                 base: String::new(),
                 external: false,
-                local: false,
+                local,
                 own: Vec::new(),
                 read_only: false,
             }),
         }
     }
 
-    /// Opens something, asking first if unsaved inputs would be lost.
-    fn request_open(&mut self, core: &mut Core, open: Open) {
-        let same = match (&open, self.editor.as_ref().map(|editor| &editor.target)) {
-            (Open::Host(alias), Some(Target::Host(current))) => alias == current,
-            (Open::Rule(rule), Some(Target::Rule(current))) => rule == current,
-            _ => false,
-        };
-        if same {
+    /// Opens something in the editor. An open editor covers the list, so
+    /// there is nothing to open then; its inputs are never replaced.
+    fn open(&mut self, core: &mut Core, open: Open) {
+        if self.editor.is_some() {
             return;
         }
-        if self.editor.as_ref().is_some_and(Editor::dirty) {
-            self.dialog = Dialog::Discard(Then::Open(open));
-        } else {
-            self.open(core, open);
-        }
-    }
-
-    fn open(&mut self, core: &mut Core, open: Open) {
         self.editor = self.load(core, open);
         if self.editor.is_none() {
             core.warn("Der Eintrag ist nicht mehr vorhanden.");
         }
     }
 
-    fn selected_alias(&self) -> Option<&str> {
-        match &self.editor {
-            Some(Editor {
-                target: Target::Host(alias),
-                ..
-            }) => Some(alias),
-            _ => None,
+    /// Closes the editor, asking first if unsaved inputs would be lost.
+    fn close(&mut self) {
+        if self.editor.as_ref().is_some_and(Editor::dirty) {
+            self.dialog = Dialog::Discard(Then::Close);
+        } else {
+            self.editor = None;
         }
     }
 
     fn run(&mut self, core: &mut Core, cmd: Cmd) {
         match cmd {
-            Cmd::Open(open) => self.request_open(core, open),
-            Cmd::Connect(mode) => {
-                if let Some(alias) = self.selected_alias() {
-                    core.act(Action::Connect {
-                        alias: alias.to_owned(),
-                        mode,
-                    });
-                }
-            }
-            Cmd::ConnectTo(alias) => core.act(Action::Connect { alias, mode: None }),
-            Cmd::NewTunnel => {
-                if let Some(alias) = self.selected_alias() {
-                    core.act(Action::NewTunnel {
-                        host: alias.to_owned(),
-                        forwards: Vec::new(),
-                    });
-                }
-            }
-            Cmd::Delete => self.begin_delete(core),
-            Cmd::Duplicate => self.duplicate(core),
+            Cmd::Select(alias) => self.selected = Some(alias),
+            Cmd::Open(open) => self.open(core, open),
+            Cmd::Connect(alias, mode) => core.act(Action::Connect { alias, mode }),
+            Cmd::NewTunnel(host) => core.act(Action::NewTunnel {
+                host,
+                forwards: Vec::new(),
+            }),
+            Cmd::Delete(target) => self.begin_delete(core, &target),
+            Cmd::Duplicate(alias) => self.duplicate(core, &alias),
             Cmd::Save => self.begin_save(core),
             Cmd::Reset => {
                 if let Some(editor) = self.editor.take() {
@@ -492,7 +508,7 @@ impl HostsView {
                     }
                 }
             }
-            Cmd::SshG => self.start_ssh_g(core),
+            Cmd::SshG(alias) => self.start_ssh_g(core, alias),
             Cmd::Tab(tab) => self.switch_tab(core, tab),
             Cmd::Reload => {
                 if let Some(editor) = self.editor.take() {
@@ -508,7 +524,7 @@ impl HostsView {
                     editor.base = signature(&core.store, &editor.target).unwrap_or_default();
                 }
             }
-            Cmd::CloseNew => self.editor = None,
+            Cmd::Close => self.close(),
         }
     }
 
@@ -552,29 +568,28 @@ impl HostsView {
         name
     }
 
-    fn duplicate(&mut self, core: &mut Core) {
-        let Some(Editor {
-            target: Target::Host(alias),
-            form: Some(form),
-            ..
-        }) = &self.editor
-        else {
+    /// Opens an unsaved copy of a host. A host that exists only on this
+    /// machine is not proposed for the synced file.
+    fn duplicate(&mut self, core: &mut Core, alias: &str) {
+        let copy = self
+            .load(core, Open::Host(alias.to_owned()))
+            .and_then(|source| source.form)
+            .map(|form| Box::new(form.duplicate(self.copy_name(alias))));
+        let Some(form) = copy else {
+            core.warn("Der Eintrag ist nicht mehr vorhanden.");
             return;
         };
-        let copy = form.duplicate(self.copy_name(alias));
-        let local = self.editor.as_ref().is_some_and(|editor| editor.local);
-        self.request_open(core, Open::New(Some(Box::new(copy))));
-        if let Some(editor) = &mut self.editor
-            && editor.target == Target::New
-        {
-            editor.local = local;
-        }
+        let local = file_of(&core.store, alias).as_deref() == Some(LOCAL_FILE);
+        self.open(
+            core,
+            Open::New {
+                form: Some(form),
+                local,
+            },
+        );
     }
 
-    fn start_ssh_g(&mut self, core: &mut Core) {
-        let Some(alias) = self.selected_alias().map(str::to_owned) else {
-            return;
-        };
+    fn start_ssh_g(&mut self, core: &mut Core, alias: String) {
         if self.ssh_g.is_some() {
             return;
         }
@@ -692,11 +707,8 @@ impl HostsView {
         }
     }
 
-    fn begin_delete(&mut self, core: &mut Core) {
-        let Some(editor) = &self.editor else {
-            return;
-        };
-        let result = match &editor.target {
+    fn begin_delete(&mut self, core: &mut Core, target: &Target) {
+        let result = match target {
             Target::Host(alias) => delete_host(core, alias),
             Target::Rule(rule) => delete_rule(core, rule),
             Target::New => return,
@@ -737,8 +749,13 @@ impl HostsView {
         if wrote {
             core.success(pending.done);
             core.act(Action::SyncNow);
+        } else {
+            core.success("Es gab nichts zu ändern.");
         }
-        self.editor = pending.next.and_then(|open| self.load(core, open));
+        self.editor = None;
+        if pending.select.is_some() {
+            self.selected = pending.select;
+        }
     }
 }
 
@@ -747,7 +764,10 @@ fn reopen(target: &Target) -> Open {
     match target {
         Target::Host(alias) => Open::Host(alias.clone()),
         Target::Rule(rule) => Open::Rule(rule.clone()),
-        Target::New => Open::New(None),
+        Target::New => Open::New {
+            form: None,
+            local: false,
+        },
     }
 }
 
@@ -858,11 +878,11 @@ fn save_host(core: &Core, editor: &Editor, alias: &str) -> Result<Pending, Strin
         .iter()
         .find(|(from, _)| from == alias)
         .map_or(alias, |(_, to)| to.as_str());
-    let next = new
+    let select = new
         .iter()
         .find(|pattern| *pattern == current)
         .or_else(|| new.iter().find(|pattern| model::is_concrete(pattern)))
-        .map(|alias| Open::Host(alias.clone()));
+        .cloned();
     Ok(Pending {
         title: format!("„{alias}“ speichern?"),
         confirm: "Speichern".into(),
@@ -871,7 +891,7 @@ fn save_host(core: &Core, editor: &Editor, alias: &str) -> Result<Pending, Strin
         notes,
         changes: vec![change],
         meta,
-        next,
+        select,
         reason: format!("Host {alias} geändert"),
     })
 }
@@ -890,16 +910,6 @@ fn save_rule(core: &Core, editor: &Editor, rule: &RuleRef) -> Result<Pending, St
             doc.replace_block(block, &text)
         })
         .map_err(edit_error)?;
-    let parsed = Document::parse(text.as_bytes()).blocks();
-    let new_key = parsed
-        .last()
-        .map(|info| info.key.clone())
-        .unwrap_or_default();
-    let next = RuleRef {
-        path: rule.path.clone(),
-        ordinal: if new_key == rule.key { rule.ordinal } else { 0 },
-        key: new_key,
-    };
     Ok(Pending {
         title: "Regel speichern?".into(),
         confirm: "Speichern".into(),
@@ -908,7 +918,7 @@ fn save_rule(core: &Core, editor: &Editor, rule: &RuleRef) -> Result<Pending, St
         notes: Vec::new(),
         changes: vec![change],
         meta: Vec::new(),
-        next: Some(Open::Rule(next)),
+        select: None,
         reason: "Allgemeine Regel geändert".into(),
     })
 }
@@ -971,7 +981,7 @@ fn save_new(core: &Core, editor: &Editor) -> Result<Pending, String> {
         notes,
         changes,
         meta,
-        next: Some(Open::Host(first.clone())),
+        select: Some(first.clone()),
         reason: format!("Host {first} angelegt"),
     })
 }
@@ -1046,7 +1056,7 @@ fn delete_host(core: &Core, alias: &str) -> Result<Pending, String> {
         notes,
         changes: vec![change],
         meta,
-        next: None,
+        select: None,
         reason: format!("Host {alias} gelöscht"),
     })
 }
@@ -1070,7 +1080,7 @@ fn delete_rule(core: &Core, rule: &RuleRef) -> Result<Pending, String> {
         notes: Vec::new(),
         changes: vec![change],
         meta: Vec::new(),
-        next: None,
+        select: None,
         reason: "Allgemeine Regel gelöscht".into(),
     })
 }

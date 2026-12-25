@@ -33,8 +33,24 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   stehen, bis sie bestätigt oder behoben sind, auch wenn der Upload scheitert
   oder der Sync währenddessen neu startet.
 
+### Changed
+
+- Oberfläche: Die Terminals sind die Hauptfläche. Links öffnet eine Icon-Leiste
+  die Liste der Verbindungen oder der Tunnel und schließt sie wieder;
+  Schlüssel, Sync und Einstellungen liegen im Menü darunter. Fehlgeschlagene
+  Tunnel und offene Fragen des Syncs sind an den Icons zu sehen.
+- Verbindungen: Ein Klick markiert nur noch, ein Doppelklick verbindet. Das
+  Formular öffnet sich über „Bearbeiten“ als Dialog und schließt sich nach dem
+  Speichern. Startart, Duplizieren, Tunnel anlegen, `ssh -G` und Löschen stehen
+  im Menü der Zeile, auch per Rechtsklick.
+
 ### Fixed
 
+- Terminal: Ein Klick ins Terminal gibt ihm den Tastaturfokus. Ein Dialog über
+  einem Terminal, etwa die Frage nach dem Passwort, behält den Fokus in seinem
+  Eingabefeld.
+- Verbindungen: Die Kopie eines Eintrags aus `config.local` wird für
+  `config.local` vorgeschlagen, nicht für die synchronisierte Datei.
 - Sync: Was ein anderer Rechner während eines laufenden Abgleichs hochlädt,
   wird beim nächsten Abfragen erkannt und nicht erst beim vollen Abgleich.
 - Sync: Der vorgeschlagene Name des Rechners ist kurz genug für die
