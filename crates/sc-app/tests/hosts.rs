@@ -6,8 +6,8 @@ mod common;
 use std::path::Path;
 
 use common::{
-    SETTLE, click_button, close_panel, edit_host, harness, host_menu, mark_host, open_page,
-    read_ssh, shot, write_ssh,
+    SETTLE, click_button, edit_host, harness, host_menu, mark_host, open_page, read_ssh, shot,
+    write_ssh,
 };
 use egui::accesskit::Role;
 use egui::{Key, Modifiers};
@@ -571,6 +571,7 @@ mod ssh_g {
     use sc_ssh::askpass::AskpassServer;
 
     use super::*;
+    use crate::common::close_panel;
 
     fn fake_ssh(dir: &Path, h: &mut H) -> tokio::sync::mpsc::Receiver<sc_ssh::askpass::AskRequest> {
         let ssh = dir.join("fake-ssh");
