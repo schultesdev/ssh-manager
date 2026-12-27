@@ -32,6 +32,9 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
 - Sync: Hinweise auf heikle oder unbekannte Zeilen von anderen Rechnern bleiben
   stehen, bis sie bestätigt oder behoben sind, auch wenn der Upload scheitert
   oder der Sync währenddessen neu startet.
+- Doku: Plan für eine Android- und iOS-App mit Kotlin Multiplatform, Rust-Kern
+  via UniFFI, biometrischem App-Lock und verschlüsseltem Schlüsselspeicher
+  ([docs/PLAN-MOBILE.md](docs/PLAN-MOBILE.md)).
 
 ### Changed
 
