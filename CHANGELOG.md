@@ -33,7 +33,8 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   stehen, bis sie bestätigt oder behoben sind, auch wenn der Upload scheitert
   oder der Sync währenddessen neu startet.
 - Doku: Plan für eine Android- und iOS-App mit Kotlin Multiplatform, Rust-Kern
-  via UniFFI, biometrischem App-Lock und verschlüsseltem Schlüsselspeicher
+  via UniFFI, biometrischem App-Lock, verschlüsseltem Schlüsselspeicher und
+  Display-Wachhalten bei aktiver Verbindung
   ([docs/PLAN-MOBILE.md](docs/PLAN-MOBILE.md)).
 
 ### Changed

@@ -73,6 +73,15 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
   merkt das und führt zur Neuanlage der Umschlag-Verschlüsselung (siehe Baustein 2).
 - Android: `FLAG_SECURE` gegen Screenshots und Vorschaubilder. iOS erzwingt das nicht;
   die App sperrt aber ohnehin sofort im Hintergrund.
+- Display wachhalten: Bei aktiver Verbindung bleibt das Display an, solange die App im
+  Vordergrund ist — Android `FLAG_KEEP_SCREEN_ON` am Fenster, iOS `isIdleTimerDisabled`,
+  jeweils über `expect/actual` in `shared`; beides ohne Sonderberechtigung und mit
+  `FLAG_SECURE` vereinbar. Einstellung „Display wachhalten bei aktiver Verbindung“,
+  Vorgabe an, mit Hinweis auf den Akkuverbrauch; je Sitzung im Terminal zuschaltbar.
+  Android-Tunnel laufen im Vordergrunddienst und brauchen das Display nicht, auf iOS
+  gilt die Einstellung auch für Tunnel, weil nur der Vordergrund sie am Leben hält.
+  Endet die Verbindung oder verlässt die App den Vordergrund, sperrt das Gerät wieder
+  wie gewohnt; der App-Lock greift davon unberührt.
 - Beim Sperren: offene Sitzungen trennen, Klartext-Schlüssel im Rust-Kern nullen,
   Container-Arbeitsverzeichnis löschen. Optional „Bei jedem Schlüsselzugriff fragen“.
 
@@ -195,9 +204,9 @@ können das verschieben.
    (Verbindungen schreibgeschützt anzeigen).
 2. Verbindungen: Formular, Rohtext, Diff-Vorschau, `config.local`, Resolver-Grenzen.
 3. Terminal und Sitzungen: russh-Client, Auth-Dialoge, Host-Key-Prüfung, Extra-Tasten,
-   Auswahl, Zoom, Tab-Verwaltung, Wiederverbinden.
+   Auswahl, Zoom, Tab-Verwaltung, Wiederverbinden, Display wachhalten.
 4. Tunnel: alle drei Arten, Neuaufbau, Android-Vordergrunddienst und Benachrichtigungen,
-   iOS-Grenzen in der UI.
+   iOS-Grenzen in der UI, dort gilt das Display-Wachhalten auch für Tunnel.
 5. Schlüssel: erzeugen, Passphrase ändern, übertragen, In-Memory-Agent mit
    Signaturdialog, Import/Export; Bewertung Agent-Weiterleitung.
 6. Sync: Konto, QR-Scan, Vorschau, Konflikt-UI, Geräte, Schlüsselwechsel;
@@ -225,6 +234,9 @@ können das verschieben.
   kein Datenverlust, keine Löschmarker, klare Meldung.
 - Biometrie manuell: Re-Enroll, Geräte-PIN-Fallback, StrongBox und Nicht-StrongBox,
   Face ID/Touch ID und Nur-PIN-Geräte.
+- Display wachhalten: das Gerät sperrt nicht, solange eine Sitzung im Vordergrund
+  läuft — auch nach Minuten ohne Eingabe; nach dem Verlassen der App sperrt es normal.
+  Die Einstellung „aus“ beendet das Wachhalten, ohne die Sitzung zu berühren.
 - Manuell: deutsche Hardwaretastatur (AltGr), vim/htop/tmux auf beiden Plattformen,
   Handy plus Desktop gegen dieselben Nextcloud- und OpenCloud-Konten.
 
