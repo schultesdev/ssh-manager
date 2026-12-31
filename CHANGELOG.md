@@ -36,6 +36,12 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   via UniFFI, biometrischem App-Lock, verschlüsseltem Schlüsselspeicher und
   Display-Wachhalten bei aktiver Verbindung
   ([docs/PLAN-MOBILE.md](docs/PLAN-MOBILE.md)).
+- Schlüssel: RSA-Schlüssel lassen sich jetzt auch im Prozess erzeugen
+  (`KeyKind::Rsa { bits }` in `sc-sshdir::keys`, `rsa`-Feature der `ssh-key`-Crate);
+  `ssh-keygen` liest die erzeugten Schlüssel, und von `ssh-keygen` erzeugte
+  RSA-Schlüssel lassen sich im Prozess umverschlüsseln. Grundlage für die
+  Mobile-App ohne interaktives `ssh-keygen`; die Desktop-Oberfläche bleibt
+  vorerst beim interaktiven `ssh-keygen`.
 
 ### Changed
 

@@ -8,6 +8,7 @@
 use std::path::Path;
 
 use ssh_key::getrandom::{SysRng, rand_core::UnwrapErr};
+use ssh_key::private::RsaKeypair;
 use ssh_key::{Algorithm, EcdsaCurve, HashAlg, LineEnding, PrivateKey, PublicKey};
 use zeroize::Zeroizing;
 
@@ -113,9 +114,17 @@ pub enum KeyKind {
     EcdsaP384,
     /// ECDSA with NIST P-521.
     EcdsaP521,
+    /// RSA with the given modulus size in bits (2048..=16384).
+    Rsa {
+        /// Modulus size.
+        bits: u32,
+    },
 }
 
 impl KeyKind {
+    /// The algorithm identifier. RSA keys are generated with an explicit bit
+    /// size in [`generate`], not through [`PrivateKey::random`], which would
+    /// fall back to a fixed default size.
     fn algorithm(self) -> Algorithm {
         match self {
             Self::Ed25519 => Algorithm::Ed25519,
@@ -128,11 +137,25 @@ impl KeyKind {
             Self::EcdsaP521 => Algorithm::Ecdsa {
                 curve: EcdsaCurve::NistP521,
             },
+            Self::Rsa { .. } => Algorithm::Rsa { hash: None },
         }
     }
 }
 
-/// Keys that only interactive `ssh-keygen` creates.
+/// Checks an RSA modulus size against the range `ssh-keygen` accepts.
+fn check_rsa_bits(bits: u32) -> Result<(), KeyError> {
+    if (2048..=16384).contains(&bits) {
+        Ok(())
+    } else {
+        Err(KeyError::Key(format!("unsupported RSA size {bits}")))
+    }
+}
+
+/// Keys that interactive `ssh-keygen` creates in a terminal.
+///
+/// RSA in the OpenSSH format can also be generated in process via
+/// [`KeyKind::Rsa`]; this variant stays for the desktop terminal flow.
+/// FIDO tokens and the legacy PEM format remain interactive-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InteractiveKind {
     /// RSA in the OpenSSH format.
@@ -166,13 +189,11 @@ pub fn keygen_argv(
         .to_str()
         .filter(|p| !p.starts_with('-'))
         .ok_or_else(|| KeyError::InvalidName(key_path.display().to_string()))?;
+    if let InteractiveKind::Rsa { bits } | InteractiveKind::LegacyPem { bits } = kind {
+        check_rsa_bits(bits)?;
+    }
     let mut argv = vec!["ssh-keygen".to_owned(), "-t".to_owned()];
     let type_args: Vec<String> = match kind {
-        InteractiveKind::Rsa { bits } | InteractiveKind::LegacyPem { bits }
-            if !(2048..=16384).contains(&bits) =>
-        {
-            return Err(KeyError::Key(format!("unsupported RSA size {bits}")));
-        }
         InteractiveKind::Rsa { bits } => vec!["rsa".into(), "-b".into(), bits.to_string()],
         InteractiveKind::LegacyPem { bits } => {
             vec![
@@ -370,7 +391,13 @@ pub fn generate(
         return Err(KeyError::Exists(name.to_owned()));
     }
 
-    let mut key = PrivateKey::random(&mut rng(), kind.algorithm())?;
+    let mut key = match kind {
+        KeyKind::Rsa { bits } => {
+            check_rsa_bits(bits)?;
+            PrivateKey::from(RsaKeypair::random(&mut rng(), bits as usize)?)
+        }
+        _ => PrivateKey::random(&mut rng(), kind.algorithm())?,
+    };
     key.set_comment(comment);
     let public_line = key.public_key().to_openssh()?;
     let stored = match passphrase {

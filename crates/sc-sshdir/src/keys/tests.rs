@@ -96,6 +96,7 @@ fn generated_keys_agree_with_ssh_keygen() {
         (KeyKind::EcdsaP256, "ecdsa-sha2-nistp256", 256),
         (KeyKind::EcdsaP384, "ecdsa-sha2-nistp384", 384),
         (KeyKind::EcdsaP521, "ecdsa-sha2-nistp521", 521),
+        (KeyKind::Rsa { bits: 2048 }, "ssh-rsa", 2048),
     ];
     for (kind, algorithm, bits) in kinds {
         for passphrase in [None, Some(pass("correct horse"))] {
@@ -161,6 +162,15 @@ fn generate_never_overwrites_and_validates_input() {
         generate(&env.ssh, "n", KeyKind::Ed25519, "c", Some(&pass(""))),
         Err(KeyError::EmptyPassphrase)
     ));
+    for bits in [1024, 16385] {
+        assert!(
+            matches!(
+                generate(&env.ssh, "n", KeyKind::Rsa { bits }, "c", None),
+                Err(KeyError::Key(_))
+            ),
+            "{bits}"
+        );
+    }
     for bad in ["x.pub", "../x", ".hidden", "a/.b", "", "k.sc-tmp"] {
         assert!(
             matches!(
@@ -331,6 +341,48 @@ fn scan_recognises_keys_made_by_ssh_keygen_by_content() {
         by("id_rsa").fingerprint_sha256.as_deref(),
         Some(fp.as_str())
     );
+}
+
+#[test]
+fn rsa_keys_from_ssh_keygen_can_be_reencrypted_in_process() {
+    let env = env();
+    std::fs::create_dir_all(env.ssh.root()).unwrap();
+    let path = env.ssh.path("id_rsa").unwrap();
+    let Some(made) = keygen(&[
+        "-q",
+        "-t",
+        "rsa",
+        "-b",
+        "2048",
+        "-N",
+        "",
+        "-C",
+        "rsa",
+        "-f",
+        path.to_str().unwrap(),
+    ]) else {
+        return;
+    };
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let before = scan(&env.ssh).unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].algorithm, "ssh-rsa");
+    assert_eq!(before[0].bits, Some(2048));
+    let expected = first_two_fields(before[0].public_openssh.as_deref().unwrap());
+
+    let a = pass("alpha");
+    let info = change_passphrase(&env.ssh, &env.backups, "id_rsa", None, Some(&a)).unwrap();
+    assert_eq!(info.encrypted, Encrypted::Yes);
+    assert_eq!(info.fingerprint_sha256, before[0].fingerprint_sha256);
+    assert_keygen_reads(&path, "alpha", &expected);
+
+    let info = change_passphrase(&env.ssh, &env.backups, "id_rsa", Some(&a), None).unwrap();
+    assert_eq!(info.encrypted, Encrypted::No);
+    assert_keygen_reads(&path, "", &expected);
 }
 
 #[test]
