@@ -40,7 +40,7 @@ Neues Repo `ssh-manager-mobile` mit Cargo- und Gradle-Wurzel:
 |---|---|
 | `core/` (Rust, `sc-mobile-core`) | russh-Sitzungen, Tunnel, Terminal-Emulator (`alacritty_terminal::Term` ohne PTY), Container-Speicher, Config/Schlüssel/Sync via FFI; UniFFI-Schnittstelle |
 | `core`-Abhängigkeiten | `sc-sshdir`, `sc-sync` per Git-`rev` aus diesem Repo (daraus transitiv `oc-storage`, `oc-auth`, `oc-api`), `russh`, `ssh-key`, `tokio` |
-| `shared/` (Kotlin commonMain) | Domain-Modelle, ViewModels, App-Lock-Zustand, `expect` für Biometrie, Keystore, Teilen, Benachrichtigungen, Dateiauswahl |
+| `shared/` (Kotlin commonMain) | Domain-Modelle, ViewModels, App-Lock-Zustand, `expect` für Biometrie, Keystore, Kamera (QR-Scan), Teilen, Benachrichtigungen (Android 13+: `POST_NOTIFICATIONS`), Dateiauswahl |
 | `composeApp/` | Compose-Multiplatform-UI: Verbindungen, Terminal, Tunnel, Schlüssel, Sync, Einstellungen |
 | `androidApp/` | Launcher, BiometricPrompt + CryptoObject, Keystore, Vordergrunddienst, FLAG_SECURE |
 | `iosApp/` | Launcher, LAContext + Keychain-ACL, NSFileProtection, App-Targets, Entitlements |
@@ -48,18 +48,25 @@ Neues Repo `ssh-manager-mobile` mit Cargo- und Gradle-Wurzel:
 **Versionsvertrag:** Das Mobile-Repo pinnt `sc-sshdir`/`sc-sync` per `rev`; Pin-Punkte sind
 die Release-Tags (`vX.Y.Z`) dieses Repos. Jede Änderung an Vault-Format oder
 `ssh-connect.yaml` entsteht hier, wird hier getestet, und das Mobile-Repo zieht den neuen
-Stand. Der CI-Job des Mobile-Repos checkt dieses Repo beim gepinnten Stand aus und prüft
-die Kompatibilität (gleiche Eingaben ⇒ identische Vaults). Benötigt die App kleine
-API-Erweiterungen (z. B. Resolver ohne `~`-Annahmen), entstehen sie hier zuerst.
+Stand. Jeder Pin-Tag löst hier auch den Desktop-Release-Workflow aus (Pakete am
+Release-Entwurf) — beabsichtigt, beim Pinnen mitbedacht. Der CI-Job des Mobile-Repos
+checkt dieses Repo beim gepinnten Stand aus (bei privatem Repo per Deploy-Key, wie beim
+OpenCloud-Client) und prüft die Kompatibilität: gleiche Eingaben müssen entschlüsselt
+identische Vault-Inhalte ergeben (byteidentisch geht nicht, die Vault-Verschlüsselung
+zieht zufällige Nonces). Benötigt die App kleine API-Erweiterungen (z. B. am Resolver;
+`ConfigTree::load` nimmt SSH-Ordner und `HOME` bereits als Parameter), entstehen sie
+hier zuerst.
 
 **UniFFI-Schnittstelle:** prozedurale API (Sitzungen, Tunnel, Config, Schlüssel, Sync) mit
 typisierten Fehlern, Callback-Schnittstellen für Ereignisse (Terminal-Daten, Rückfragen,
 Tunnel-Status) und UniFFI-Futures für asynchrone Aufrufe. Grid-Diffs des Terminals als
-binäre Zellenläufe, nicht als einzelne Objekte. Build: `cargo-ndk` für Android
-(aarch64), Xcode-Build-Phase plus XCFramework für iOS (`aarch64-apple-ios`,
-Simulator). Phase 0 entscheidet zwischen Standard-UniFFI (Kotlin für Android, Swift für
-iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
-`uniffi-kotlin-multiplatform-bindings` (commonMain direkt).
+binäre Zellenläufe, nicht als einzelne Objekte. Build: für Android `cargo-ndk` oder
+Mozillas `rust-android-gradle` (aktiv gepflegt; Phase 1 evaluiert die Wahl), Xcode-Build-Phase
+plus XCFramework für iOS (`aarch64-apple-ios`, Simulator). Phase 0 entscheidet zwischen
+Standard-UniFFI (Kotlin für Android, Swift für iOS, `expect/actual` in `shared`) und dem
+KMP-Bindungsgenerator `uniffi-kotlin-multiplatform-bindings` (commonMain direkt;
+Generator und UniFFI-Version gemeinsam pinnen, der Generator folgt bestimmten
+UniFFI-Ständen).
 
 ## Bausteine
 
@@ -71,6 +78,10 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
   `setUserAuthenticationRequired(true)` auf dem Schlüssel, iOS `SecAccessControl` mit
   `biometryCurrentSet`. Neue Fingerabdrücke/Gesichter invalidieren den Schlüssel; die App
   merkt das und führt zur Neuanlage der Umschlag-Verschlüsselung (siehe Baustein 2).
+  Android: `minSdk 30` einplanen — `BiometricPrompt` mit `CryptoObject` und
+  Geräte-PIN-Fallback (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`) wird erst ab API 30
+  unterstützt; darunter wäre ein zweigleisiger Fallback nötig. Die minSdk-Entscheidung
+  fällt in Phase 0.
 - Android: `FLAG_SECURE` gegen Screenshots und Vorschaubilder. iOS erzwingt das nicht;
   die App sperrt aber ohnehin sofort im Hintergrund.
 - Display wachhalten: Bei aktiver Verbindung bleibt das Display an, solange die App im
@@ -113,9 +124,10 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
 - `sc-sshdir` per FFI: Formular (mehrere Aliase, `!`-Muster), Rohtext mit Diff-Vorschau
   vor jedem Speichern, unbekannte Optionen bleiben, Include-Auflösung, Sortierung,
   erste-Wert-gewinnt-Regeln — identisch zum Desktop.
-- Vorschau statt `ssh -G`: der Resolver aus `sc-sshdir`. Seine Grenzen nennt die UI
-  deutlich; `Match exec` läuft nicht und kann auf dem Handy auch nichts Sinnvolles
-  bewirken.
+- Vorschau statt `ssh -G`: der Resolver aus `sc-sshdir` (`ConfigTree::effective` wertet
+  wie `readconf.c`; nicht auswertbare Bedingungen wie `Match exec` markiert er als
+  `uncertain`). Seine Grenzen nennt die UI deutlich; `Match exec` läuft nicht und kann
+  auf dem Handy auch nichts Sinnvolles bewirken.
 - `config.local` nur für dieses Gerät, nie gesynct — wie am Desktop. Ordner/Dateien
   fehlend gilt als leer und entsteht erst beim Speichern.
 
@@ -123,17 +135,24 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
 - Rust: russh-Kanal → Byte-Strom → `alacritty_terminal::Term` (derselbe Emulator wie am
   Desktop, ohne PTY-Modul). Rendering in Compose als Zellen-Grid auf Canvas; je Frame
   nur der Diff (geänderte Zellen, Cursor, Scroll) über die FFI.
-- Tastatur: Compose-Key-Events → Rust (Zuordnung adaptiert aus `sc-term::keys`),
-  Extra-Tastenreihe (Esc, Tab, Strg, Pfeile, Bild auf/ab), Pinch-Zoom auf Schriftgröße,
-  Auswahl/Kopieren/Einfügen, Bracketed Paste, OSC 52 aus. IME und deutsche Belegung
-  inkl. AltGr auf Hardwaretastaturen (Android, iPad) — Testmatrix wie am Desktop.
+- Tastatur: zwei Eingangswege. Hardwaretastaturen liefern Compose-Key-Events → Rust
+  (Zuordnung adaptiert aus `sc-term::keys`). Soft-Tastaturen liefern **keine** KeyEvents,
+  sie übergeben Text über `InputConnection` (Android) bzw. `UITextInput` (iOS) — dafür
+  liegt ein verstecktes Textfeld über dem Terminal, das IME-Text aufnimmt (Spike in
+  Phase 0). Extra-Tastenreihe (Esc, Tab, Strg, Pfeile, Bild auf/ab), Pinch-Zoom auf
+  Schriftgröße, Auswahl/Kopieren/Einfügen, Bracketed Paste, OSC 52 aus. Deutsche
+  Belegung inkl. AltGr auf Hardwaretastaturen (Android, iPad) — Testmatrix wie am
+  Desktop.
 - Sitzungen als Tabs, Angebot zum Wiederverbinden, Benachrichtigung bei Abbruch
-  (Android). Absturz der App beendet die Sitzungen sauber (Rust-Kern räumt auf).
+  (Android, ab 13 mit Laufzeit-Erlaubnis `POST_NOTIFICATIONS`). Absturz der App
+  beendet die Sitzungen sauber (Rust-Kern räumt auf).
 
 ### 5. SSH-Sitzungen
 - russh: KEX- und Cipher-Auswahl auf OpenSSH-Niveau prüfen (Curve25519, ChaCha20-Poly1305
-  und AES-GCM; in Phase 0 per Test gegen OpenSSH festgehalten). Auth per Passwort oder
-  Schlüssel aus dem Container; Signieren nur nach Freigabe (Baustein 2).
+  und AES-GCM; in Phase 0 per Test gegen OpenSSH festgehalten). Crypto-Backend `ring`
+  vorsehen — für Cross-Compile nach iOS/Android pragmatischer als `aws-lc-rs`
+  (braucht CMake je Target); in Phase 0 festnageln. Auth per Passwort oder Schlüssel
+  aus dem Container; Signieren nur nach Freigabe (Baustein 2).
 - Rückfragen der Gegenstelle als In-App-Dialoge (Passwort, Passphrase, FIDO-Hinweis)
   über Callback-Schnittstellen — statt Askpass-Helper am Desktop, aber dieselben Texte
   und dieselbe Vorgabe. Host-Key-Prüfung mit Fingerprint, Vorgabe Ablehnen;
@@ -146,11 +165,18 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
 - Profile in `ssh-connect.yaml` wie am Desktop: Host, Liste lokal/remote/dynamisch,
   Autostart. Typisierte Felder, Bindung an 127.0.0.1, alles andere nur mit Bestätigung.
 - Lokal: `direct-tcpip`; remote: `forwarded-tcpip`; dynamisch: SOCKS5-Schleife im
-  Rust-Kern. Bereit-Meldung: gebundene Ports plus erster erfolgreicher Kanal statt
-  `SC_READY`. Neuaufbau mit Backoff wie am Desktop; Auth-, Host-Key- und lokale
-  Port-Fehler endgültig, belegte Remote-Ports begrenzt wiederholt.
-- Android: Vordergrunddienst (Typ `dataSync`, Deklaration für Android 14+) mit
-  Dauermeldung und Stop-Knopf. iOS: Tunnel laufen nur, solange die App offen ist;
+  Rust-Kern. Die Bindung an 127.0.0.1 ist geräteweit nutzbar (localhost wird von allen
+  Apps des Geräts geteilt); ein geräteweiter Tunnel per Android-`VpnService` wäre
+  späterer eigener Aufwand. Bereit-Meldung: gebundene Ports plus erster erfolgreicher
+  Kanal statt `SC_READY`. Neuaufbau mit Backoff wie am Desktop; Auth-, Host-Key- und
+  lokale Port-Fehler endgültig, belegte Remote-Ports begrenzt wiederholt.
+- Android: Vordergrunddienst mit Dauermeldung und Stop-Knopf. **Der Typ ist eine
+  Phase-0-Entscheidung:** `dataSync` (Deklaration für Android 14+) ist ab targetSdk 35
+  auf 6 h pro 24 h gedeckelt (`onTimeout`, sonst `ForegroundServiceStartNotAllowedException`;
+  Android 16/API 36 verschärft die Startregeln, Play verlangt targetSdk 36) — für
+  Dauer-Tunnel zu knapp. Alternativen: `specialUse` (Play-Console-Deklaration nötig,
+  F-Droid unberührt) oder die Grenze akzeptieren mit `onTimeout`, ehrlicher UI und
+  Neuaufbau im Vordergrund. iOS: Tunnel laufen nur, solange die App offen ist;
   beim Hintergrundwechsel kurzes Fenster, dann Ende — die UI sagt das vorher.
   Network Extension für dauerhafte iOS-Tunnel ist eigener Aufwand, später.
 
@@ -158,6 +184,11 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
 - `sc-sshdir::keys` per FFI: Liste, Fingerabdruck, Verschlüsselungsstatus, verwendende
   Hosts; Ed25519/ECDSA erzeugen und Passphrase ändern — im Rust-Speicher, mit
   Kontrolllesen wie am Desktop. RSA und alte PEM-Formate beim Import prüfen.
+  **RSA-Erzeugung ist eine offene Entscheidung:** Am Desktop läuft sie über
+  interaktives `ssh-keygen` (auf dem Handy unmöglich); die `ssh-key`-Crate kann RSA
+  mit dem `rsa`-Feature (hier noch nicht aktiviert). Phase 5 entscheidet: Feature
+  aktivieren und testen oder „RSA nur am Desktop erzeugen, auf Mobile importieren“
+  dokumentieren.
 - Public Key auf Host übertragen: exec-Kanal mit demselben festen Skript wie am
   Desktop; Schlüssel vorher parsen und neu serialisieren.
 - Agent: kein `ssh-add` auf dem Handy. Der Rust-Kern ist der Agent: freigegebene
@@ -171,7 +202,11 @@ iOS, `expect/actual` in `shared`) und dem KMP-Bindungsgenerator
 - `sc-sync` unverändert per FFI: Mobile ist ein weiteres Gerät
   (`devices/<geräte-id>.vault`), gleiche Merge-Regeln, Löschbremse, Konflikt-UI,
   Vorschau vor dem ersten Abgleich, Geräteübersicht, Schlüsselwechsel mit Hinweis auf
-  getauschte SSH-Schlüssel.
+  getauschte SSH-Schlüssel. `authorized_keys` schließt die App dauerhaft vom Sync aus
+  (Flag in `sc-sync`; die App ist ein reines Client-Gerät) — sonst entstünden
+  Löschmarker, wenn ein Desktop die Datei mitsynct. Synchronisierte `sk-*`-FIDO-Schlüssel
+  sind auf dem Handy unbenutzbar (kein USB/NFC); die UI warnt beim Verbinden mit
+  solchen Hosts.
 - Sync-Schlüssel eingeben als Text, Datei oder QR — neu: QR-Scannen mit der Kamera;
   QR-Anzeige bleibt. Prüsumme und Warnhinweise wie am Desktop.
 - Cloud-Login: Login-URL-Hook aus `sc-app/src/cloud.rs` im Rust-Kern, Browser darüber
@@ -192,28 +227,41 @@ Tests nie gegen echte Daten oder Konten. Grobe Ordnung bei einer Person Vollzeit
 Phasen 0–2 rund zwei Monate, 3–6 drei Monate, 7–8 ein Monat; die Spikes in Phase 0
 können das verschieben.
 
-0. **Risiken klären:** russh-Sitzung auf iOS-Simulator und Android-Gerät gegen echtes
-   `sshd` (Docker); `alacritty_terminal` ohne PTY für beide Ziele bauen (Fallback:
-   `vte` plus portierte Grid-Logik); UniFFI-Bindings, beide Generator-Varianten;
-   Biometrie-PoCs (CryptoObject, Keychain-ACL, Re-Enroll); Terminal-Spike in Compose
-   (Ziel 60 FPS, FFI-Last); `oc-*`/reqwest/tokio für iOS; Container-Mount gegen die
-   Engine inklusive Löschbremse; CI-Matrix (Linux + macOS, Android-Emulator,
-   iOS-Simulator).
-1. Gerüst: Gradle-KMP-Projekt, Rust-Build integriert (`cargo-ndk`, Xcode-Phase),
-   Compose-Gerüst mit Navigation, App-Lock, Container-Speicher, erste FFI-Anbindung
-   (Verbindungen schreibgeschützt anzeigen).
+0. **Risiken klären:** zuerst `alacritty_terminal` allein für beide Ziele `cargo check`en
+   (`aarch64-linux-android`, `aarch64-apple-ios`, `default-features = false`) — das
+   Hauptrisiko sind die unbedingten Unix-Abhängigkeiten (`piper`, `polling`, `rustix`),
+   nicht terminfo (Fallback: `vte` plus portierte Grid-Logik); russh-Sitzung auf
+   iOS-Simulator und Android-Gerät gegen echtes `sshd` (Docker), Crypto-Backend `ring`
+   festnageln; UniFFI-Bindings, beide Generator-Varianten; Biometrie-PoCs (CryptoObject,
+   Keychain-ACL, Re-Enroll) inklusive minSdk-Entscheidung (CryptoObject mit PIN-Fallback
+   erst ab API 30); Terminal-Spike in Compose (Ziel 60 FPS, FFI-Last) **plus
+   Soft-Tastatur-Input** (verstecktes Textfeld, `InputConnection`/`UITextInput`);
+   FGS-Strategie für Android-Tunnel (`dataSync`-Grenze vs. `specialUse`); `oc-*`/reqwest/
+   tokio für iOS; Container-Mount gegen die Engine inklusive Löschbremse; CI-Matrix
+   (Linux + macOS, Android-Emulator, iOS-Simulator).
+1. Gerüst: Gradle-KMP-Projekt, Rust-Build integriert (Android: Wahl zwischen `cargo-ndk`
+   und Mozillas `rust-android-gradle` nach Evaluierung; Xcode-Phase), Compose-Gerüst mit
+   Navigation, App-Lock, Container-Speicher, erste FFI-Anbindung (Verbindungen
+   schreibgeschützt anzeigen).
 2. Verbindungen: Formular, Rohtext, Diff-Vorschau, `config.local`, Resolver-Grenzen.
 3. Terminal und Sitzungen: russh-Client, Auth-Dialoge, Host-Key-Prüfung, Extra-Tasten,
-   Auswahl, Zoom, Tab-Verwaltung, Wiederverbinden, Display wachhalten.
-4. Tunnel: alle drei Arten, Neuaufbau, Android-Vordergrunddienst und Benachrichtigungen,
+   Auswahl, Zoom, Tab-Verwaltung, Wiederverbinden, Display wachhalten, Soft-Tastatur-
+   Input. Schlüssel-Auth gehört hier schon dazu: entsperren und signieren via FFI
+   (Bausteine 2 und 7) — die Verwaltungs-UI folgt erst in Phase 5.
+4. Tunnel: alle drei Arten, Neuaufbau, Android-Vordergrunddienst nach der Phase-0-
+   Typ-Entscheidung (`dataSync`-Grenze oder `specialUse`) und Benachrichtigungen,
    iOS-Grenzen in der UI, dort gilt das Display-Wachhalten auch für Tunnel.
 5. Schlüssel: erzeugen, Passphrase ändern, übertragen, In-Memory-Agent mit
-   Signaturdialog, Import/Export; Bewertung Agent-Weiterleitung.
+   Signaturdialog, Import/Export; Bewertung Agent-Weiterleitung (russh Issue #774 zeigt,
+   dass auth-agent-Antworten dort nicht kanalgerecht beantwortet werden); RSA-Erzeugung
+   nach der Entscheidung aus Baustein 7.
 6. Sync: Konto, QR-Scan, Vorschau, Konflikt-UI, Geräte, Schlüsselwechsel;
    Kompatibilitätstests gegen den gepinnten Desktop-Stand.
 7. Pakete: AAB und Play-Build, F-Droid-Rezept, TestFlight; Onboarding,
-   Datenschutzerklärung, Metadaten, Export-Compliance (Standard-Krypto,
-   `ITSAppUsesNonExemptEncryption=false` sofern zutreffend).
+   Datenschutzerklärung, Metadaten, Export-Compliance: Mit gebündeltem russh/ring ist
+   `ITSAppUsesNonExemptEncryption=false` wahrscheinlich nicht haltbar — SSH-Clients
+   deklarieren üblicherweise `true` und reichen Compliance-Unterlagen ein; Aufwand
+   einplanen und mit Apples aktueller Anleitung gegenprüfen.
 8. Härten: OWASP-MASVS-Check, Security-Review mit fremden Augen, Update-Pfad für das
    FFI-Pinning, Release-Ablauf.
 
@@ -223,8 +271,11 @@ können das verschieben.
   `aarch64-linux-android`, `aarch64-apple-ios` und den iOS-Simulator.
 - Kotlin: detekt/ktlint, Unit-Tests in commonMain; Instrumentierungstests auf dem
   Android-Emulator und dem iOS-Simulator in der CI.
-- Vault-Kompatibilität: CI checkt dieses Repo beim gepinnten Rev aus; gleiche Eingaben
-  müssen byteidentische Vaults ergeben, und die Test-Suiten von `sc-sshdir` und
+- Vault-Kompatibilität: CI checkt dieses Repo beim gepinnten Rev aus (privates Repo:
+  Deploy-Key); gleiche Eingaben müssen **entschlüsselt identische** Vault-Inhalte
+  ergeben — byteidentisch geht nicht, die Vault-Verschlüsselung zieht zufällige Nonces
+  (`crates/sc-sync/src/vault.rs`), also Snapshots nach dem Entschlüsseln vergleichen
+  oder einen deterministischen RNG injizieren. Die Test-Suiten von `sc-sshdir` und
   `sc-sync` laufen gegen den mobilen Kern.
 - russh gegen `sshd` im Docker (OpenSSH 10.x): KEX, Auth per Passwort und Schlüssel,
   Host-Key-Wechsel, ProxyJump, alle drei Weiterleitungen, Agent-Signatur, Key-Deploy.
@@ -237,6 +288,9 @@ können das verschieben.
 - Display wachhalten: das Gerät sperrt nicht, solange eine Sitzung im Vordergrund
   läuft — auch nach Minuten ohne Eingabe; nach dem Verlassen der App sperrt es normal.
   Die Einstellung „aus“ beendet das Wachhalten, ohne die Sitzung zu berühren.
+- Android-Tunnel im Hintergrund: je nach Phase-0-Entscheidung läuft der Dienst über
+  die 6-h-Grenze hinaus (`specialUse`) oder endet kontrolliert mit `onTimeout` und
+  klarer Meldung plus Neuaufbau im Vordergrund. Auf targetSdk 35 und 36 testen.
 - Manuell: deutsche Hardwaretastatur (AltGr), vim/htop/tmux auf beiden Plattformen,
   Handy plus Desktop gegen dieselben Nextcloud- und OpenCloud-Konten.
 
@@ -245,5 +299,8 @@ können das verschieben.
 - Apple-Developer- und Google-Play-Konto; ein iPhone mit Face ID und ein Android-Gerät
   mit StrongBox (z. B. Pixel) für die manuellen Tests.
 - Entscheidungen zu App-Name, Bundle-IDs, Icons und Store-Texten; TestFlight-Tester.
+- Entscheidungen aus dem Plan-Review: minSdk (Empfehlung 30), Android-FGS-Typ
+  (`specialUse` vs. `dataSync` mit Timeout), RSA-Erzeugung auf Mobile,
+  Export-Compliance-Deklaration.
 - Dieses Repo per Tag veröffentlichen, wenn der Mobile-Stand pinnt; Desktop-Änderungen
   (kleine API-Erweiterungen) hier zuerst entwickeln und testen.

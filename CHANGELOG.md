@@ -39,6 +39,14 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Doku: Der Mobile-Plan ([docs/PLAN-MOBILE.md](docs/PLAN-MOBILE.md)) ist nach einem
+  Review präzisiert: Android-Vordergrunddienst-Typ als Phase-0-Entscheidung
+  (`dataSync` ist ab targetSdk 35 auf 6 h/24 h gedeckelt), Soft-Tastatur-Input über
+  ein verstecktes Textfeld, minSdk 30 für den biometrischen PIN-Fallback,
+  Schlüssel-Signieren bereits in Phase 3, Vault-Vergleich entschlüsselt statt
+  byteidentisch, `authorized_keys` auf Mobile dauerhaft vom Sync ausgeschlossen,
+  russh mit `ring`-Backend, RSA-Erzeugung und Export-Compliance als offene
+  Entscheidungen.
 - Oberfläche: Die Terminals sind die Hauptfläche. Links öffnet eine Icon-Leiste
   die Liste der Verbindungen oder der Tunnel und schließt sie wieder;
   Schlüssel, Sync und Einstellungen liegen im Menü darunter. Fehlgeschlagene
