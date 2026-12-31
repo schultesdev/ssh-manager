@@ -50,10 +50,10 @@ die Release-Tags (`vX.Y.Z`) dieses Repos. Jede Änderung an Vault-Format oder
 `ssh-connect.yaml` entsteht hier, wird hier getestet, und das Mobile-Repo zieht den neuen
 Stand. Jeder Pin-Tag löst hier auch den Desktop-Release-Workflow aus (Pakete am
 Release-Entwurf) — beabsichtigt, beim Pinnen mitbedacht. Der CI-Job des Mobile-Repos
-checkt dieses Repo beim gepinnten Stand aus (bei privatem Repo per Deploy-Key, wie beim
-OpenCloud-Client) und prüft die Kompatibilität: gleiche Eingaben müssen entschlüsselt
-identische Vault-Inhalte ergeben (byteidentisch geht nicht, die Vault-Verschlüsselung
-zieht zufällige Nonces). Benötigt die App kleine API-Erweiterungen (z. B. am Resolver;
+checkt dieses Repo beim gepinnten Stand aus (das Repo ist öffentlich, kein Deploy-Key
+nötig) und prüft die Kompatibilität: gleiche Eingaben müssen entschlüsselt identische
+Vault-Inhalte ergeben (byteidentisch geht nicht, die Vault-Verschlüsselung zieht
+zufällige Nonces). Benötigt die App kleine API-Erweiterungen (z. B. am Resolver;
 `ConfigTree::load` nimmt SSH-Ordner und `HOME` bereits als Parameter), entstehen sie
 hier zuerst.
 
@@ -78,10 +78,9 @@ UniFFI-Ständen).
   `setUserAuthenticationRequired(true)` auf dem Schlüssel, iOS `SecAccessControl` mit
   `biometryCurrentSet`. Neue Fingerabdrücke/Gesichter invalidieren den Schlüssel; die App
   merkt das und führt zur Neuanlage der Umschlag-Verschlüsselung (siehe Baustein 2).
-  Android: `minSdk 30` einplanen — `BiometricPrompt` mit `CryptoObject` und
+  Android: `minSdk 30` (entschieden) — `BiometricPrompt` mit `CryptoObject` und
   Geräte-PIN-Fallback (`BIOMETRIC_STRONG | DEVICE_CREDENTIAL`) wird erst ab API 30
-  unterstützt; darunter wäre ein zweigleisiger Fallback nötig. Die minSdk-Entscheidung
-  fällt in Phase 0.
+  unterstützt; darunter wäre ein zweigleisiger Fallback nötig.
 - Android: `FLAG_SECURE` gegen Screenshots und Vorschaubilder. iOS erzwingt das nicht;
   die App sperrt aber ohnehin sofort im Hintergrund.
 - Display wachhalten: Bei aktiver Verbindung bleibt das Display an, solange die App im
@@ -170,25 +169,27 @@ UniFFI-Ständen).
   späterer eigener Aufwand. Bereit-Meldung: gebundene Ports plus erster erfolgreicher
   Kanal statt `SC_READY`. Neuaufbau mit Backoff wie am Desktop; Auth-, Host-Key- und
   lokale Port-Fehler endgültig, belegte Remote-Ports begrenzt wiederholt.
-- Android: Vordergrunddienst mit Dauermeldung und Stop-Knopf. **Der Typ ist eine
-  Phase-0-Entscheidung:** `dataSync` (Deklaration für Android 14+) ist ab targetSdk 35
-  auf 6 h pro 24 h gedeckelt (`onTimeout`, sonst `ForegroundServiceStartNotAllowedException`;
-  Android 16/API 36 verschärft die Startregeln, Play verlangt targetSdk 36) — für
-  Dauer-Tunnel zu knapp. Alternativen: `specialUse` (Play-Console-Deklaration nötig,
-  F-Droid unberührt) oder die Grenze akzeptieren mit `onTimeout`, ehrlicher UI und
-  Neuaufbau im Vordergrund. iOS: Tunnel laufen nur, solange die App offen ist;
-  beim Hintergrundwechsel kurzes Fenster, dann Ende — die UI sagt das vorher.
-  Network Extension für dauerhafte iOS-Tunnel ist eigener Aufwand, später.
+- Android: Vordergrunddienst (Typ `dataSync`, Deklaration für Android 14+) mit
+  Dauermeldung und Stop-Knopf. **Entschieden: `dataSync` mit seiner Grenze** — ab
+  targetSdk 35 auf 6 h pro 24 h kumuliert gedeckelt (`onTimeout`, sonst
+  `ForegroundServiceStartNotAllowedException`; Android 16/API 36 verschärft die
+  Startregeln, Play verlangt targetSdk 36). Die App geht ehrlich damit um: `onTimeout`
+  beendet den Dienst kontrolliert mit klarer Meldung, die UI kündigt die Grenze vorher
+  an, und beim nächsten Öffnen im Vordergrund baut sie die Tunnel neu auf (der
+  Vordergrund setzt den Timer zurück). `specialUse` für Dauer-Tunnel wäre die
+  Alternative, ist aber nicht gewählt (Play-Console-Deklaration). iOS: Tunnel laufen
+  nur, solange die App offen ist; beim Hintergrundwechsel kurzes Fenster, dann Ende —
+  die UI sagt das vorher. Network Extension für dauerhafte iOS-Tunnel ist eigener
+  Aufwand, später.
 
 ### 7. Schlüssel
 - `sc-sshdir::keys` per FFI: Liste, Fingerabdruck, Verschlüsselungsstatus, verwendende
   Hosts; Ed25519/ECDSA erzeugen und Passphrase ändern — im Rust-Speicher, mit
   Kontrolllesen wie am Desktop. RSA und alte PEM-Formate beim Import prüfen.
-  **RSA-Erzeugung ist eine offene Entscheidung:** Am Desktop läuft sie über
-  interaktives `ssh-keygen` (auf dem Handy unmöglich); die `ssh-key`-Crate kann RSA
-  mit dem `rsa`-Feature (hier noch nicht aktiviert). Phase 5 entscheidet: Feature
-  aktivieren und testen oder „RSA nur am Desktop erzeugen, auf Mobile importieren“
-  dokumentieren.
+  **RSA-Erzeugung ist entschieden:** Die App erzeugt RSA selbst — `rsa`-Feature der
+  `ssh-key`-Crate aktivieren (im Workspace noch nicht aktiviert), im Rust-Kern erzeugen
+  und gegen `sshd` im Docker auf OpenSSH-Kompatibilität testen. Am Desktop läuft sie
+  vorerst weiter über interaktives `ssh-keygen` (auf dem Handy unmöglich).
 - Public Key auf Host übertragen: exec-Kanal mit demselben festen Skript wie am
   Desktop; Schlüssel vorher parsen und neu serialisieren.
 - Agent: kein `ssh-add` auf dem Handy. Der Rust-Kern ist der Agent: freigegebene
@@ -232,13 +233,13 @@ können das verschieben.
    Hauptrisiko sind die unbedingten Unix-Abhängigkeiten (`piper`, `polling`, `rustix`),
    nicht terminfo (Fallback: `vte` plus portierte Grid-Logik); russh-Sitzung auf
    iOS-Simulator und Android-Gerät gegen echtes `sshd` (Docker), Crypto-Backend `ring`
-   festnageln; UniFFI-Bindings, beide Generator-Varianten; Biometrie-PoCs (CryptoObject,
-   Keychain-ACL, Re-Enroll) inklusive minSdk-Entscheidung (CryptoObject mit PIN-Fallback
-   erst ab API 30); Terminal-Spike in Compose (Ziel 60 FPS, FFI-Last) **plus
-   Soft-Tastatur-Input** (verstecktes Textfeld, `InputConnection`/`UITextInput`);
-   FGS-Strategie für Android-Tunnel (`dataSync`-Grenze vs. `specialUse`); `oc-*`/reqwest/
-   tokio für iOS; Container-Mount gegen die Engine inklusive Löschbremse; CI-Matrix
-   (Linux + macOS, Android-Emulator, iOS-Simulator).
+   festnageln; UniFFI-Bindings, beide Generator-Varianten; Biometrie-PoCs (CryptoObject
+   mit PIN-Fallback ab API 30 — minSdk 30 ist entschieden —, Keychain-ACL, Re-Enroll);
+   Terminal-Spike in Compose (Ziel 60 FPS, FFI-Last) **plus Soft-Tastatur-Input**
+   (verstecktes Textfeld, `InputConnection`/`UITextInput`); `dataSync`-Verhalten an der
+   6-h-Grenze testen (`onTimeout` auf targetSdk 35/36); `oc-*`/reqwest/tokio für iOS;
+   Container-Mount gegen die Engine inklusive Löschbremse; CI-Matrix (Linux + macOS,
+   Android-Emulator, iOS-Simulator).
 1. Gerüst: Gradle-KMP-Projekt, Rust-Build integriert (Android: Wahl zwischen `cargo-ndk`
    und Mozillas `rust-android-gradle` nach Evaluierung; Xcode-Phase), Compose-Gerüst mit
    Navigation, App-Lock, Container-Speicher, erste FFI-Anbindung (Verbindungen
@@ -248,20 +249,21 @@ können das verschieben.
    Auswahl, Zoom, Tab-Verwaltung, Wiederverbinden, Display wachhalten, Soft-Tastatur-
    Input. Schlüssel-Auth gehört hier schon dazu: entsperren und signieren via FFI
    (Bausteine 2 und 7) — die Verwaltungs-UI folgt erst in Phase 5.
-4. Tunnel: alle drei Arten, Neuaufbau, Android-Vordergrunddienst nach der Phase-0-
-   Typ-Entscheidung (`dataSync`-Grenze oder `specialUse`) und Benachrichtigungen,
-   iOS-Grenzen in der UI, dort gilt das Display-Wachhalten auch für Tunnel.
+4. Tunnel: alle drei Arten, Neuaufbau, Android-Vordergrunddienst (`dataSync`) mit
+   kontrolliertem `onTimeout` an der 6-h-Grenze, ehrlicher UI und Neuaufbau im
+   Vordergrund, Benachrichtigungen, iOS-Grenzen in der UI, dort gilt das
+   Display-Wachhalten auch für Tunnel.
 5. Schlüssel: erzeugen, Passphrase ändern, übertragen, In-Memory-Agent mit
    Signaturdialog, Import/Export; Bewertung Agent-Weiterleitung (russh Issue #774 zeigt,
    dass auth-agent-Antworten dort nicht kanalgerecht beantwortet werden); RSA-Erzeugung
-   nach der Entscheidung aus Baustein 7.
+   mit dem `rsa`-Feature der `ssh-key`-Crate (Baustein 7), gegen `sshd` getestet.
 6. Sync: Konto, QR-Scan, Vorschau, Konflikt-UI, Geräte, Schlüsselwechsel;
    Kompatibilitätstests gegen den gepinnten Desktop-Stand.
 7. Pakete: AAB und Play-Build, F-Droid-Rezept, TestFlight; Onboarding,
-   Datenschutzerklärung, Metadaten, Export-Compliance: Mit gebündeltem russh/ring ist
-   `ITSAppUsesNonExemptEncryption=false` wahrscheinlich nicht haltbar — SSH-Clients
-   deklarieren üblicherweise `true` und reichen Compliance-Unterlagen ein; Aufwand
-   einplanen und mit Apples aktueller Anleitung gegenprüfen.
+   Datenschutzerklärung, Metadaten, Export-Compliance: **entschieden
+   `ITSAppUsesNonExemptEncryption=true`** (gebündeltes russh/ring, SSH sichert
+   Vertraulichkeit — nicht exempt); App-Store-Connect-Fragen beantworten,
+   Compliance-Unterlagen einplanen und mit Apples aktueller Anleitung gegenprüfen.
 8. Härten: OWASP-MASVS-Check, Security-Review mit fremden Augen, Update-Pfad für das
    FFI-Pinning, Release-Ablauf.
 
@@ -271,8 +273,8 @@ können das verschieben.
   `aarch64-linux-android`, `aarch64-apple-ios` und den iOS-Simulator.
 - Kotlin: detekt/ktlint, Unit-Tests in commonMain; Instrumentierungstests auf dem
   Android-Emulator und dem iOS-Simulator in der CI.
-- Vault-Kompatibilität: CI checkt dieses Repo beim gepinnten Rev aus (privates Repo:
-  Deploy-Key); gleiche Eingaben müssen **entschlüsselt identische** Vault-Inhalte
+- Vault-Kompatibilität: CI checkt dieses Repo beim gepinnten Rev aus (öffentlich, kein
+  Deploy-Key nötig); gleiche Eingaben müssen **entschlüsselt identische** Vault-Inhalte
   ergeben — byteidentisch geht nicht, die Vault-Verschlüsselung zieht zufällige Nonces
   (`crates/sc-sync/src/vault.rs`), also Snapshots nach dem Entschlüsseln vergleichen
   oder einen deterministischen RNG injizieren. Die Test-Suiten von `sc-sshdir` und
@@ -288,9 +290,10 @@ können das verschieben.
 - Display wachhalten: das Gerät sperrt nicht, solange eine Sitzung im Vordergrund
   läuft — auch nach Minuten ohne Eingabe; nach dem Verlassen der App sperrt es normal.
   Die Einstellung „aus“ beendet das Wachhalten, ohne die Sitzung zu berühren.
-- Android-Tunnel im Hintergrund: je nach Phase-0-Entscheidung läuft der Dienst über
-  die 6-h-Grenze hinaus (`specialUse`) oder endet kontrolliert mit `onTimeout` und
-  klarer Meldung plus Neuaufbau im Vordergrund. Auf targetSdk 35 und 36 testen.
+- Android-Tunnel im Hintergrund: der `dataSync`-Dienst endet an der 6-h/24-h-Grenze
+  kontrolliert mit `onTimeout` und klarer Meldung; die UI kündigt die Grenze vorher an,
+  der Neuaufbau erfolgt im Vordergrund (setzt den Timer zurück). Auf targetSdk 35 und
+  36 testen.
 - Manuell: deutsche Hardwaretastatur (AltGr), vim/htop/tmux auf beiden Plattformen,
   Handy plus Desktop gegen dieselben Nextcloud- und OpenCloud-Konten.
 
@@ -299,8 +302,5 @@ können das verschieben.
 - Apple-Developer- und Google-Play-Konto; ein iPhone mit Face ID und ein Android-Gerät
   mit StrongBox (z. B. Pixel) für die manuellen Tests.
 - Entscheidungen zu App-Name, Bundle-IDs, Icons und Store-Texten; TestFlight-Tester.
-- Entscheidungen aus dem Plan-Review: minSdk (Empfehlung 30), Android-FGS-Typ
-  (`specialUse` vs. `dataSync` mit Timeout), RSA-Erzeugung auf Mobile,
-  Export-Compliance-Deklaration.
 - Dieses Repo per Tag veröffentlichen, wenn der Mobile-Stand pinnt; Desktop-Änderungen
   (kleine API-Erweiterungen) hier zuerst entwickeln und testen.

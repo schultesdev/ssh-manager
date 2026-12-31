@@ -47,6 +47,11 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   byteidentisch, `authorized_keys` auf Mobile dauerhaft vom Sync ausgeschlossen,
   russh mit `ring`-Backend, RSA-Erzeugung und Export-Compliance als offene
   Entscheidungen.
+- Doku: Die vier offenen Entscheidungen des Mobile-Plans sind getroffen: minSdk 30,
+  Android-Tunnel über `dataSync` mit der 6-h/24-h-Grenze (`onTimeout`, Neuaufbau im
+  Vordergrund statt `specialUse`), RSA-Erzeugung auf Mobile über das `rsa`-Feature der
+  `ssh-key`-Crate, Export-Compliance mit `ITSAppUsesNonExemptEncryption=true`. Beide
+  GitHub-Repos sind öffentlich, kein Deploy-Key nötig.
 - Oberfläche: Die Terminals sind die Hauptfläche. Links öffnet eine Icon-Leiste
   die Liste der Verbindungen oder der Tunnel und schließt sie wieder;
   Schlüssel, Sync und Einstellungen liegen im Menü darunter. Fehlgeschlagene
