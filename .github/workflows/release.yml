@@ -102,9 +102,8 @@ jobs:
           codesign --verify --deep --strict "$APP"
           "$APP/Contents/MacOS/ssh-connect" --version
       - name: Create .dmg
-        run: |
-          hdiutil create -volname "SSH-Connect" -srcfolder "$APP" -ov -format UDZO \
-            "dist/SSH-Connect-${GITHUB_REF_NAME#v}-macOS.dmg"
+        run: packaging/macos/create-dmg.sh "$APP" \
+          "dist/SSH-Connect-${GITHUB_REF_NAME#v}-macOS.dmg"
       - name: Notarize
         if: env.SIGNING_ENABLED == 'true'
         env:

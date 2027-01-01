@@ -29,6 +29,10 @@ Versionierung nach [Semantic Versioning](https://semver.org/).
   gehaltene Löschungen, Geräte, Schlüsselwechsel.
 - Phase 8: Pakete für Linux (deb, rpm, tar.gz), macOS (dmg) und Windows
   (Installer, portabel) als Release-Workflow; README.
+- macOS: Das DMG zeigt jetzt neben der App eine Verknüpfung auf den
+  Programme-Ordner, dazwischen eine Pfeil-Grafik („zum Installieren ziehen“);
+  Fenstergröße und Symbolpositionen sind im Image hinterlegt
+  (`packaging/macos/create-dmg.sh`).
 - Sync: Hinweise auf heikle oder unbekannte Zeilen von anderen Rechnern bleiben
   stehen, bis sie bestätigt oder behoben sind, auch wenn der Upload scheitert
   oder der Sync währenddessen neu startet.
